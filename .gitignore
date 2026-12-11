@@ -1,0 +1,13 @@
+.pio/
+.vscode/
+.history/
+*.log
+*.pyc
+__pycache__/
+.venv/
+*.bin
+*.elf
+*.map
+*.zip
+*.DS_Store
+Thumbs.db
