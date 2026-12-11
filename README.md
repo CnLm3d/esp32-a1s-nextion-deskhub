@@ -15,21 +15,21 @@
 
 ## Donanım Bağlantı Haritası (`DIP Switch 1..5 = OFF`)
 
-![ESP32-Audio-Kit V2.2 ve Nextion NX4827K043 Fiziksel Bağlantı Şeması](docs/media/a1s_nextion_pinout_guide.png)
+![ESP32-Audio-Kit V2.2 Gerçek Kart Üzerinde Bağlantı ve +5V Lehim Noktası](docs/media/a1s_real_board_wiring.png)
 
 > [!CAUTION]
-> **5V & PSRAM Uyarısı:** Audio Kit V2.2 üst 14-pin header'ında **`5V` pini yoktur** (Pin 6 ve 7 sadece `3V3`'tür — Nextion `+5V` kablosunu kesinlikle `3V3`'e bağlamayın, harici `5V/2A` adaptör + ortak `GND` kullanın). Ayrıca **`GPIO 16` ve `GPIO 17`** dahili PSRAM'e bağlıdır — UART olarak bağlamayın. Arka **DIP Switch 1..5 = `OFF`** bırakılmalı, SD kart takılı olmamalı ve `KEY3` (`IO19`) / `KEY4` (`IO23`) tuşlarına basılmamalıdır.
+> **5V & PSRAM Uyarısı:** Audio Kit V2.2 sağ üst **`2×7` header** üzerinde **`5V` pini yoktur** (üst sıra en sağdaki 2 pin sadece `3V3`'tür — Nextion `+5V`'u kesinlikle `3V3`'e bağlamayın). **`+5V` (Kırmızı)** için ya `POWER` Micro-USB yanındaki siyah **`SL` diyotunun sol bacağından (`VBUS +5V`)** lehimle alın *(lehim öncesi `POWER` USB takılıyken multimetreyle `+5.0V` doğrulayın)* ya da harici `5V/2A` adaptör + ortak `GND` kullanın. **`GPIO 16` / `17`** dahili PSRAM'dir — kullanmayın. **DIP Switch 1..5 = `OFF`** (hepsi aşağı) bırakılmalı, SD kart takılı olmamalı ve `KEY3` (`IO19`) / `KEY4` (`IO23`) basılmamalıdır.
 
-**Üst 14-Pin Header Sırası (Pin 1 → Pin 14):**
-`1:GND | 2:IO0 | 3:RST | 4:TX0 | 5:RX0 | 6:3V3 | 7:3V3 | 8:IO21 | 9:IO22 | 10:IO19 | 11:IO23 | 12:IO18 | 13:IO5 | 14:GND`
+**Sağ Üst `2×7` Header — ALT SIRA (Soldan Sağa Silkscreen):**
+`IO21 | IO22 | IO19 | IO23 | IO18 | IO5 | GND` *(Üst sıra: `GND | IO0 | RST | TX0 | RX0 | 3V3 | 3V3`)*
 
 | İşlev | ESP32-A1S Pini / Yeri | Karşı Taraf / Açıklama |
 |:---|:---:|:---|
-| **Nextion Güç (`+5V` Kırmızı)** | Harici `5V / 2A` kaynak *(3V3'e bağlama!)* | Nextion `+5V` & Audio Kit `POWER` USB aynı 5V kaynaktan |
-| **Ortak Şase (`GND` Siyah)** | Header **Pin 1** *(veya Pin 14)* `GND` | Nextion `GND` + `5V` adaptör `GND` ortaklanır |
-| **Nextion UART RX** | Header **Pin 9 (`IO22`)** | Nextion **`RX` (Sarı)** — `TX2 → RX` çapraz (`921600` baud) |
-| **Nextion UART TX** | Header **Pin 10 (`IO19`)** | Nextion **`TX` (Mavi)** — `TX → RX2` çapraz (`3.3V` TTL) |
-| **Harici WLED (`WS2812B`)** | Header **Pin 11 (`IO23`)** *(seçilebilir: `23/13/14/4`)* | `330Ω` direnç + `5V` şerit besleme + ortak `GND` |
+| **Nextion Güç (`+5V` Kırmızı)** | `POWER` USB sağındaki **`SL` diyotu sol bacağı** *(veya harici `5V/2A`)* | Önce `SL <-> GND = +5.0V` multimetreyle doğrula; **`3V3`'e bağlama!** |
+| **Ortak Şase (`GND` Siyah)** | `2×7` Alt Sıra **7. Pin (`GND` - En sağ)** | Nextion `GND` + varsa harici adaptör `GND` ortaklanır |
+| **Nextion UART RX** | `2×7` Alt Sıra **2. Pin (`IO22`)** | Nextion **`RX` (Sarı)** — `TX2 → RX` çapraz (`921600` baud) |
+| **Nextion UART TX** | `2×7` Alt Sıra **3. Pin (`IO19`)** | Nextion **`TX` (Mavi)** — `TX → RX2` çapraz (`3.3V` TTL) |
+| **Harici WLED (`WS2812B`)** | `2×7` Alt Sıra **4. Pin (`IO23`)** *(seçilebilir: `23/13/14/4`)* | `330Ω` direnç + `5V` şerit besleme + ortak `GND` |
 | **Dahili Tuşlar** | `KEY1=36` (AI PTT), `KEY5=18` (VOL−), `KEY6=5` (VOL+) | Kart üzerinde hazır (`Web UI`'dan değiştirilebilir) |
 | **Dahili Codec I2C / I2S** | `SDA=33, SCL=32` / `MCLK=0, BCK=27, WS=25, DOUT=26, DIN=35` | Kart içi sabit — kablo çekilmez |
 | **Amfi & Kulaklık** | `PA_EN=21`, `HP_DET=39` | Kart içi sabit |
