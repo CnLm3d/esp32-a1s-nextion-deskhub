@@ -272,9 +272,9 @@ void drawMarioBackgroundNx(const tm& ti, bool hasTime, const DeviceConfig& cfg, 
     }
     nxDrawText(14, 34, info, NxFont::F8X16, 0xFFFF, MARIO_SKY, false, NxAlign::LEFT);
 
-    nxFillRoundRect(320, 32, 54, 20, 4, 0x1A6F);
-    nxDrawRoundRect(320, 32, 54, 20, 4, 0x8E7F);
-    nxDrawText(347, 34, "Gece", NxFont::F8X16, 0xFFFF, 0x1A6F, false, NxAlign::CENTER);
+    nxFillRoundRect(186, 32, 56, 20, 4, 0x1A6F);
+    nxDrawRoundRect(186, 32, 56, 20, 4, 0x8E7F);
+    nxDrawText(214, 34, "Gece", NxFont::F8X16, 0xFFFF, 0x1A6F, false, NxAlign::CENTER);
 
     if (wx.valid) {
         char wBuf[28];
@@ -289,7 +289,7 @@ void animateMarioJumpHitNx(int oldDigit, int newDigit) {
     constexpr int FRAMES = 12;
     for (int f = 0; f <= FRAMES; ++f) {
         if (hasTouchAbort()) {
-            nxDrawPicCrop(282, 34, 68, 174, PIC_MARIO_BG);
+            nxDrawPicCrop(282, 54, 68, 154, PIC_MARIO_BG);
             nxDrawPic(284, 76, static_cast<uint16_t>(PIC_MARIO_BLK_BASE + (newDigit % 10)));
             nxDrawPic(297, 172, PIC_MARIO_STAND);
             nxUpdate();
@@ -301,9 +301,9 @@ void animateMarioJumpHitNx(int oldDigit, int newDigit) {
         const bool hit = (f >= FRAMES / 2);
         const int16_t bounce = (f == 6 || f == 7) ? -10 : ((f == 5 || f == 8) ? -5 : 0);
 
-        nxDrawPicCrop(282, 34, 68, 174, PIC_MARIO_BG);
+        nxDrawPicCrop(282, 54, 68, 154, PIC_MARIO_BG);
         if (f >= 6 && f <= 11) {
-            const int16_t coinY = 58 - (f - 5) * 4;
+            const int16_t coinY = max<int16_t>(54, 72 - (f - 5) * 3);
             nxDrawPic(306, coinY, PIC_MARIO_COIN);
         }
         nxDrawPic(284, 76 + bounce, static_cast<uint16_t>(PIC_MARIO_BLK_BASE + ((hit ? newDigit : oldDigit) % 10)));

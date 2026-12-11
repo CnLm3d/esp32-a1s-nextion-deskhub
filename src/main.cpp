@@ -630,7 +630,7 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
 
     // 10) Page-specific touch zones (y: 29..239)
     if (g_page == PageId::CLOCK) {
-        const bool isMarioNight = (g_cfg.clockTheme == 5 && ev.x >= 316 && ev.x <= 380 && ev.y >= 30 && ev.y <= 56);
+        const bool isMarioNight = (g_cfg.clockTheme == 5 && ev.x >= 182 && ev.x <= 248 && ev.y >= 29 && ev.y <= 56);
         const bool isTetrisNight = (g_cfg.clockTheme == 6 && ev.x >= 350 && ev.x <= 454 && ev.y >= 192 && ev.y <= 230);
         const bool isFooterNight = (g_cfg.clockTheme != 5 && g_cfg.clockTheme != 6 && ev.x >= 336 && ev.x <= 404 && ev.y >= 190 && ev.y <= 238);
         if (isMarioNight || isTetrisNight || isFooterNight) {

@@ -15,6 +15,8 @@ constexpr uint8_t NX_END[3] = {0xFF, 0xFF, 0xFF};
 uint32_t g_baudRate = 921600;
 char g_modelName[48] = "NX4827K043";
 uint16_t g_frameCmds = 0;
+uint16_t g_paceBytes = 0;
+uint16_t g_paceCost = 0;
 uint32_t g_frameStartMs = 0;
 bool g_dirty = false;
 
@@ -38,10 +40,46 @@ void sendCmd(const char* cmd) {
     if (!g_dirty) {
         g_frameStartMs = millis();
     }
+    const size_t cmdLen = strlen(cmd) + 3U;
     Serial2.print(cmd);
     Serial2.write(NX_END, 3);
     g_dirty = true;
     ++g_frameCmds;
+
+    if (strncmp(cmd, "cls ", 4) == 0) {
+        Serial2.flush();
+        delay(18);
+        g_paceBytes = 0;
+        g_paceCost = 0;
+        return;
+    }
+    if (strncmp(cmd, "pic ", 4) == 0 || strncmp(cmd, "picq ", 5) == 0) {
+        if (strstr(cmd, ",480,") != nullptr || strcmp(cmd, "pic 0,0,14") == 0 || strcmp(cmd, "pic 0,0,0") == 0) {
+            Serial2.flush();
+            delay(26);
+            g_paceBytes = 0;
+            g_paceCost = 0;
+            return;
+        }
+        g_paceBytes += static_cast<uint16_t>(cmdLen);
+        g_paceCost += 6;
+    } else if (strncmp(cmd, "xstr ", 5) == 0) {
+        g_paceBytes += static_cast<uint16_t>(cmdLen);
+        g_paceCost += 4;
+    } else if (strncmp(cmd, "cirs ", 5) == 0 || strncmp(cmd, "cir ", 4) == 0) {
+        g_paceBytes += static_cast<uint16_t>(cmdLen);
+        g_paceCost += 2;
+    } else {
+        g_paceBytes += static_cast<uint16_t>(cmdLen);
+        g_paceCost += 1;
+    }
+
+    if (g_paceBytes >= 280U || g_paceCost >= 16U) {
+        Serial2.flush();
+        delay(min<uint32_t>(30U, max<uint32_t>(10U, static_cast<uint32_t>(g_paceCost))));
+        g_paceBytes = 0;
+        g_paceCost = 0;
+    }
 }
 
 void sendCmdf(const char* fmt, ...) {
@@ -284,6 +322,8 @@ bool nxInit(uint8_t cfgRotation) {
     nxTouchFlush();
     g_dirty = false;
     g_frameCmds = 0;
+    g_paceBytes = 0;
+    g_paceCost = 0;
 
     Serial.printf("[NX] init handshake=%s baud=%lu model='%s' sendxy=1\n",
                   ok ? "OK" : "FAIL",
@@ -316,6 +356,11 @@ void nxSetBrightnessPct(uint8_t pct) {
 void nxUpdate() {
     if (!g_dirty) return;
     Serial2.flush();
+    if (g_paceCost > 0) {
+        delay(min<uint32_t>(18U, static_cast<uint32_t>(g_paceCost)));
+    }
+    g_paceBytes = 0;
+    g_paceCost = 0;
     g_dirty = false;
     g_frameCmds = 0;
 }
