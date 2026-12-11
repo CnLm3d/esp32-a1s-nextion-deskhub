@@ -5,6 +5,7 @@
 #include "ui_theme.h"
 #include <Arduino.h>
 #include <ESP_I2S.h>
+#include <Wire.h>
 #include <esp32-hal-rmt.h>
 #include <math.h>
 #include <stdio.h>
@@ -115,80 +116,161 @@ void playTestTone() {
     setStatusLine("Ses testi tamam! Hoparlor/kulaklik OK.", 0x2EA8);
 }
 
-void probeMicInput(A1sMicInput inp, int32_t& peakOut, float& rmsOut, size_t& gotOut, bool& okOut, int16_t* monoDst, size_t maxSamples) {
-    a1sCodecSetMicInput(inp);
-    a1sCodecPrepareMic(true);
+bool esWriteReg(uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(0x10);
+    Wire.write(reg);
+    Wire.write(val);
+    return (Wire.endTransmission() == 0);
+}
+
+int esReadReg(uint8_t reg) {
+    Wire.beginTransmission(0x10);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return -1;
+    if (Wire.requestFrom(static_cast<uint8_t>(0x10), static_cast<uint8_t>(1)) != 1) return -1;
+    return Wire.read();
+}
+
+void dumpEs8388Regs() {
+    Serial.print("[ES8388-REGS]");
+    for (uint8_t r = 0x00; r <= 0x12; ++r) {
+        const int v = esReadReg(r);
+        Serial.printf(" %02X=%02X", r, (v >= 0) ? v : 0xEE);
+    }
+    Serial.println();
+}
+
+void probeEs8388Mode(const char* label, uint8_t reg0A, uint8_t reg0B,
+                     int32_t& acPeakL, int32_t& acPeakR, int32_t& meanLOut, int32_t& meanROut,
+                     size_t& gotOut, int16_t* monoDst, size_t maxSamples) {
+    acPeakL = 0;
+    acPeakR = 0;
+    meanLOut = 0;
+    meanROut = 0;
+    gotOut = 0;
+
+    esWriteReg(0x02, 0x00); // ChipPower: all up
+    esWriteReg(0x03, 0x00); // ADCPower: MICBIAS ON + ADC & AIN on
+    esWriteReg(0x09, 0x88); // ADCControl1: +24 dB Mic PGA L & R
+    esWriteReg(0x0A, reg0A);
+    esWriteReg(0x0B, reg0B);
+    esWriteReg(0x0F, 0x00); // ADC unmute
+    esWriteReg(0x10, 0x00); // LADC vol 0 dB
+    esWriteReg(0x11, 0x00); // RADC vol 0 dB
+    esWriteReg(0x12, 0x00); // ALC off
+    delay(15);
+
     g_i2s.end();
     g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, -1, PIN_MIC_DIN, PIN_I2S_MCLK);
-    okOut = g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-    if (!okOut) {
-        peakOut = 0;
-        rmsOut = 0.0f;
-        gotOut = 0;
+    if (!g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
+        Serial.printf("[MIC] %s I2S begin FAIL\n", label);
         return;
     }
 
     int16_t warm[256]{};
     for (int w = 0; w < 6; ++w) g_i2s.readBytes(reinterpret_cast<char*>(warm), sizeof(warm));
 
+    int16_t* raw = static_cast<int16_t*>(ps_malloc(maxSamples * 2U * sizeof(int16_t)));
+    if (!raw) {
+        g_i2s.end();
+        return;
+    }
+
     size_t gotSamples = 0;
-    int32_t peak = 0;
-    double sq = 0.0;
-    int16_t rx[256];
     while (gotSamples < maxSamples) {
         const size_t want = min<size_t>(128, maxSamples - gotSamples) * 4;
-        const size_t n = g_i2s.readBytes(reinterpret_cast<char*>(rx), want);
+        const size_t n = g_i2s.readBytes(reinterpret_cast<char*>(raw + gotSamples * 2U), want);
         if (n < 4) break;
-        const size_t frames = n / 4;
-        for (size_t i = 0; i < frames; ++i) {
-            const int32_t m = (static_cast<int32_t>(rx[i * 2]) + static_cast<int32_t>(rx[i * 2 + 1])) / 2;
-            const int32_t am = abs(m);
-            if (am > peak) peak = am;
-            sq += static_cast<double>(m) * static_cast<double>(m);
-            if (monoDst) monoDst[gotSamples + i] = static_cast<int16_t>(m);
-        }
-        gotSamples += frames;
+        gotSamples += n / 4;
     }
     g_i2s.end();
-    peakOut = peak;
     gotOut = gotSamples;
-    rmsOut = gotSamples ? static_cast<float>(sqrt(sq / static_cast<double>(gotSamples))) : 0.0f;
+
+    if (gotSamples > 0) {
+        int64_t sumL = 0, sumR = 0;
+        for (size_t i = 0; i < gotSamples; ++i) {
+            sumL += raw[i * 2U];
+            sumR += raw[i * 2U + 1U];
+        }
+        const int32_t mL = static_cast<int32_t>(sumL / static_cast<int64_t>(gotSamples));
+        const int32_t mR = static_cast<int32_t>(sumR / static_cast<int64_t>(gotSamples));
+        meanLOut = mL;
+        meanROut = mR;
+
+        int32_t pkL = 0, pkR = 0;
+        for (size_t i = 0; i < gotSamples; ++i) {
+            const int32_t al = abs(static_cast<int32_t>(raw[i * 2U]) - mL);
+            const int32_t ar = abs(static_cast<int32_t>(raw[i * 2U + 1U]) - mR);
+            if (al > pkL) pkL = al;
+            if (ar > pkR) pkR = ar;
+        }
+        acPeakL = pkL;
+        acPeakR = pkR;
+
+        if (monoDst) {
+            const bool useL = (pkL >= pkR);
+            const int32_t m = useL ? mL : mR;
+            const size_t off = useL ? 0U : 1U;
+            for (size_t i = 0; i < gotSamples; ++i) {
+                const int32_t v = static_cast<int32_t>(raw[i * 2U + off]) - m;
+                monoDst[i] = static_cast<int16_t>(constrain(v, -32768, 32767));
+            }
+        }
+    }
+    free(raw);
 }
 
 void runMicTest() {
-    setStatusLine("Mic LIN1 & LIN2 dinleniyor (konusun)...", 0xFD60);
-    constexpr size_t SAMPLES = 16000; // 1.0 sec each
-    int16_t* buf1 = static_cast<int16_t*>(ps_malloc(SAMPLES * sizeof(int16_t)));
-    int16_t* buf2 = static_cast<int16_t*>(ps_malloc(SAMPLES * sizeof(int16_t)));
+    setStatusLine("KONUSUN: 1-2-3-4... (4 mod taranacak ~3sn)", 0xFD60);
+    struct ModeDef { const char* name; uint8_t r0A; uint8_t r0B; };
+    const ModeDef modes[4] = {
+        {"L1", 0x00, 0x02},
+        {"L2", 0x50, 0x02},
+        {"D1", 0xF0, 0x02},
+        {"D2", 0xF0, 0x82},
+    };
+    constexpr size_t SAMPLES = 12800; // 0.8s each
 
-    int32_t p1 = 0, p2 = 0;
-    float r1 = 0.0f, r2 = 0.0f;
-    size_t g1 = 0, g2 = 0;
-    bool ok1 = false, ok2 = false;
-    probeMicInput(A1sMicInput::LINE_1, p1, r1, g1, ok1, buf1, SAMPLES);
-    probeMicInput(A1sMicInput::LINE_2, p2, r2, g2, ok2, buf2, SAMPLES);
+    int32_t bestPk = -1;
+    int bestIdx = 0;
+    int16_t* bestBuf = static_cast<int16_t*>(ps_malloc(SAMPLES * sizeof(int16_t)));
+    int16_t* curBuf = static_cast<int16_t*>(ps_malloc(SAMPLES * sizeof(int16_t)));
+    int32_t peaks[4]{};
+
+    for (int i = 0; i < 4; ++i) {
+        int32_t pkL = 0, pkR = 0, mL = 0, mR = 0;
+        size_t got = 0;
+        probeEs8388Mode(modes[i].name, modes[i].r0A, modes[i].r0B, pkL, pkR, mL, mR, got, curBuf, SAMPLES);
+        const int32_t pk = max(pkL, pkR);
+        peaks[i] = pk;
+        Serial.printf("[MIC-TEST] %s(0A=%02X,0B=%02X) got=%u acL=%ld acR=%ld mL=%ld mR=%ld\n",
+                      modes[i].name, modes[i].r0A, modes[i].r0B, static_cast<unsigned>(got),
+                      static_cast<long>(pkL), static_cast<long>(pkR), static_cast<long>(mL), static_cast<long>(mR));
+        if (pk > bestPk && curBuf && bestBuf && got > 0) {
+            bestPk = pk;
+            bestIdx = i;
+            memcpy(bestBuf, curBuf, got * sizeof(int16_t));
+        }
+    }
+    if (curBuf) free(curBuf);
 
     char msg[96];
-    snprintf(msg, sizeof(msg), "LIN1 pk=%ld rms=%.0f | LIN2 pk=%ld rms=%.0f",
-             static_cast<long>(p1), r1, static_cast<long>(p2), r2);
-    Serial.printf("[HWTEST] ok1=%d g1=%u ok2=%d g2=%u | %s\n", ok1 ? 1 : 0, static_cast<unsigned>(g1), ok2 ? 1 : 0, static_cast<unsigned>(g2), msg);
+    snprintf(msg, sizeof(msg), "L1:%ld L2:%ld D1:%ld D2:%ld (Best:%s)",
+             static_cast<long>(peaks[0]), static_cast<long>(peaks[1]),
+             static_cast<long>(peaks[2]), static_cast<long>(peaks[3]),
+             modes[bestIdx].name);
     setStatusLine(msg, 0x26FF);
 
-    const bool useL2 = (r2 >= r1);
-    a1sCodecSetMicInput(useL2 ? A1sMicInput::LINE_2 : A1sMicInput::LINE_1);
-    int16_t* playBuf = useL2 ? buf2 : buf1;
-    const int32_t bestPeak = useL2 ? p2 : p1;
-
-    if (playBuf && bestPeak > 20) {
+    if (bestBuf && bestPk > 40) {
         g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, -1, PIN_I2S_MCLK);
         if (g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
             a1sCodecSetAmp(true);
-            float gain = 14000.0f / static_cast<float>(bestPeak);
-            if (gain > 12.0f) gain = 12.0f;
+            float gain = 14000.0f / static_cast<float>(bestPk);
+            if (gain > 18.0f) gain = 18.0f;
             int16_t tx[256];
             for (size_t pos = 0; pos < SAMPLES; pos += 128) {
                 for (size_t i = 0; i < 128; ++i) {
-                    const int32_t v = constrain(static_cast<int32_t>(playBuf[pos + i] * gain), -32767, 32767);
+                    const int32_t v = constrain(static_cast<int32_t>(bestBuf[pos + i] * gain), -32767, 32767);
                     tx[i * 2] = static_cast<int16_t>(v);
                     tx[i * 2 + 1] = static_cast<int16_t>(v);
                 }
@@ -198,9 +280,7 @@ void runMicTest() {
             g_i2s.end();
         }
     }
-
-    if (buf1) free(buf1);
-    if (buf2) free(buf2);
+    if (bestBuf) free(bestBuf);
 }
 
 void drawDashboard() {
@@ -414,16 +494,23 @@ void setup() {
                   digitalRead(22), digitalRead(19), digitalRead(23), digitalRead(18), digitalRead(5));
 
     a1sCodecInit();
+    dumpEs8388Regs();
 
-    int32_t bp1 = 0, bp2 = 0;
-    float br1 = 0.0f, br2 = 0.0f;
-    size_t bg1 = 0, bg2 = 0;
-    bool bok1 = false, bok2 = false;
-    probeMicInput(A1sMicInput::LINE_1, bp1, br1, bg1, bok1, nullptr, 5600);
-    probeMicInput(A1sMicInput::LINE_2, bp2, br2, bg2, bok2, nullptr, 5600);
-    Serial.printf("[HWTEST-BOOT] LIN1 ok=%d got=%u pk=%ld rms=%.0f | LIN2 ok=%d got=%u pk=%ld rms=%.0f\n",
-                  bok1 ? 1 : 0, static_cast<unsigned>(bg1), static_cast<long>(bp1), br1,
-                  bok2 ? 1 : 0, static_cast<unsigned>(bg2), static_cast<long>(bp2), br2);
+    struct BootMode { const char* name; uint8_t r0A; uint8_t r0B; };
+    const BootMode bmodes[4] = {
+        {"L1", 0x00, 0x02},
+        {"L2", 0x50, 0x02},
+        {"D1", 0xF0, 0x02},
+        {"D2", 0xF0, 0x82},
+    };
+    for (const auto& m : bmodes) {
+        int32_t pkL = 0, pkR = 0, mL = 0, mR = 0;
+        size_t got = 0;
+        probeEs8388Mode(m.name, m.r0A, m.r0B, pkL, pkR, mL, mR, got, nullptr, 4000);
+        Serial.printf("[MIC-BOOT] %s(0A=%02X,0B=%02X) got=%u acL=%ld acR=%ld mL=%ld mR=%ld\n",
+                      m.name, m.r0A, m.r0B, static_cast<unsigned>(got),
+                      static_cast<long>(pkL), static_cast<long>(pkR), static_cast<long>(mL), static_cast<long>(mR));
+    }
 
     int8_t activeRxPin = NEXTION_UART_RX_PIN;
     if (!nxInit(1)) {
