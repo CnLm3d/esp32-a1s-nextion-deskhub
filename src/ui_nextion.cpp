@@ -319,7 +319,7 @@ constexpr uint16_t TETRIS_GRID_COL = 0x10E5;
 constexpr uint16_t TETRIS_WALL_COL = 0x3A2C;
 constexpr int16_t  TETRIS_COL_X[4] = {24, 90, 186, 252};
 constexpr int16_t  TETRIS_BS       = 18;
-constexpr int16_t  TETRIS_DY       = 112;
+constexpr int16_t  TETRIS_DY       = 114;
 
 const char* const TETRIS_MAP[10][5] = {
     {"III", "S.L", "S.L", "O.J", "OOJ"},
@@ -1018,8 +1018,8 @@ void uiNxClockTick(const DeviceConfig& cfg, const WeatherData& wx, bool fetching
         if (ss != g_clkLastS) {
             g_clkLastS = ss;
             const uint16_t cc = (ss >= 0 && (ss % 2) == 1) ? 0x2104 : p.gold;
-            drawTetroCellNx(158, 134, 14, cc);
-            drawTetroCellNx(158, 164, 14, cc);
+            drawTetroCellNx(158, 136, 14, cc);
+            drawTetroCellNx(158, 170, 14, cc);
 
             const uint8_t piece = (ss >= 0) ? static_cast<uint8_t>((ss / 5) % 7) : 0;
             if (piece != g_tetrisNextIdx) {
