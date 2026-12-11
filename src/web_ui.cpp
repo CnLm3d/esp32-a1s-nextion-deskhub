@@ -199,7 +199,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
             "<option value=\"22\">Harici WS2812B (GPIO 22 · P3)</option>"
             "<option value=\"4\">Harici WS2812B (GPIO 4)</option>"
 #elif defined(ESP32_A1S_AUDIOKIT)
-            "<option value=\"23\">Harici WLED WS2812B (GPIO 23 · KEY4)</option>"
+            "<option value=\"19\">Harici WLED WS2812B (GPIO 19 · KEY3)</option>"
             "<option value=\"13\">Harici WLED WS2812B (GPIO 13 · KEY2)</option>"
             "<option value=\"14\">Harici WLED WS2812B (GPIO 14 · SD_CLK)</option>"
             "<option value=\"4\">Harici WLED WS2812B (GPIO 4 · SD_D1)</option>"
@@ -722,7 +722,7 @@ async function saveAll(){
   await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast('Tüm ayarlar kaydedildi!');loadState(true);
 }
-const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[18,'GPIO 18 (KEY5 · VOL-)'],[5,'GPIO 5 (KEY6 · VOL+)'],[13,'GPIO 13 (KEY2/SD)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)'],[23,'GPIO 23 (KEY4 · WLED boşsa)']];
+const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[18,'GPIO 18 (KEY5 · VOL-)'],[5,'GPIO 5 (KEY6 · VOL+)'],[13,'GPIO 13 (KEY2/SD)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)'],[19,'GPIO 19 (KEY3 · WLED boşsa)']];
 function fillPinSel(id,val){
   const el=document.getElementById(id); el.innerHTML='';
   PIN_OPTS.forEach(([p,lbl])=>{const o=document.createElement('option');o.value=String(p);o.textContent=lbl;el.appendChild(o);});
@@ -1062,7 +1062,7 @@ void handleLed() {
 #ifdef CYD_2432S028R
     if (reqPin == 0 || reqPin == 27 || reqPin == 22 || reqPin == 4) g_cfgPtr->ledPin = reqPin;
 #elif defined(ESP32_A1S_AUDIOKIT)
-    if (reqPin == 23 || reqPin == 13 || reqPin == 14 || reqPin == 4) g_cfgPtr->ledPin = reqPin;
+    if (reqPin == 19 || reqPin == 13 || reqPin == 14 || reqPin == 4) g_cfgPtr->ledPin = reqPin;
 #elif defined(ESP_MUSE_PROTO)
     if (reqPin == 22 || reqPin == 27 || reqPin == 13) g_cfgPtr->ledPin = reqPin;
 #else

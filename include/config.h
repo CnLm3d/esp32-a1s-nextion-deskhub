@@ -34,17 +34,17 @@ constexpr int8_t A1S_I2C_SCL_PIN  = 32;
 constexpr int8_t A1S_I2C_ALT_SDA  = 18;
 constexpr int8_t A1S_I2C_ALT_SCL  = 23;
 
-// Nextion NX4827K043 UART2 (PSRAM-safe pins)
+// Nextion NX4827K043 UART2 (PSRAM-safe pins; IO23 = clean Nextion RX without LED D5 load)
 #ifndef NEXTION_UART_TX_PIN
 #define NEXTION_UART_TX_PIN 22
 #endif
 #ifndef NEXTION_UART_RX_PIN
-#define NEXTION_UART_RX_PIN 19
+#define NEXTION_UART_RX_PIN 23
 #endif
 
-// External WS2812B WLED Strip (RMT) — Default GPIO 23 (header KEY4), selectable 23/13/14/4
+// External WS2812B WLED Strip (RMT) — Default GPIO 19 (header KEY3), selectable 19/13/14/4
 #ifndef LED_STRIP_PIN
-#define LED_STRIP_PIN 23
+#define LED_STRIP_PIN 19
 #endif
 constexpr uint8_t DEFAULT_LED_PIN        = LED_STRIP_PIN;
 constexpr uint8_t DEFAULT_LED_COUNT      = 16;

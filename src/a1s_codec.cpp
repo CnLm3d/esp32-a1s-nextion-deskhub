@@ -9,7 +9,7 @@ constexpr uint8_t ES8388_ADDR = 0x10;
 constexpr uint8_t AC101_ADDR  = 0x1A;
 
 A1sCodecInfo g_info{
-    A1sCodecType::NONE, 0, -1, -1, false, false, A1sMicInput::LINE_2
+    A1sCodecType::NONE, 0, -1, -1, false, false, A1sMicInput::LINE_1
 };
 
 bool writeReg8(uint8_t addr, uint8_t reg, uint8_t val) {
@@ -37,8 +37,8 @@ bool initEs8388() {
     bool ok = true;
     ok &= writeReg8(ES8388_ADDR, 0x00, 0x80); // ChipControl1: soft reset
     delay(10);
-    ok &= writeReg8(ES8388_ADDR, 0x00, 0x06); // ChipControl1: VMID=500k, all analog on
-    ok &= writeReg8(ES8388_ADDR, 0x01, 0x58); // ChipControl2
+    ok &= writeReg8(ES8388_ADDR, 0x00, 0x12); // ChipControl1: VMID=500k, SameFs=1
+    ok &= writeReg8(ES8388_ADDR, 0x01, 0x50); // ChipControl2: ESP-ADF ref/analog power
     ok &= writeReg8(ES8388_ADDR, 0x02, 0xF3); // ChipPower: power down ADC/DAC during config
     ok &= writeReg8(ES8388_ADDR, 0x08, 0x00); // MasterMode: Slave I2S, MCLK not divided
     ok &= writeReg8(ES8388_ADDR, 0x2B, 0x80); // Same LRCK for DAC and ADC
@@ -58,16 +58,17 @@ bool initEs8388() {
     // ADC configuration (onboard mics / line-in)
     ok &= writeReg8(ES8388_ADDR, 0x09, 0x88); // ADCControl1: +24 dB Mic PGA L & R
     ok &= writeReg8(ES8388_ADDR, 0x0A, (g_info.micInput == A1sMicInput::LINE_2) ? 0x50 : 0x00); // LIN2/RIN2 or LIN1/RIN1
-    ok &= writeReg8(ES8388_ADDR, 0x0B, 0x02); // ADCControl3
+    ok &= writeReg8(ES8388_ADDR, 0x0B, 0x00); // ADCControl3: stereo single-ended
     ok &= writeReg8(ES8388_ADDR, 0x0C, 0x0C); // ADCControl4: 16-bit I2S Philips
     ok &= writeReg8(ES8388_ADDR, 0x0D, 0x02); // ADCControl5: MCLK/Fs=256
+    ok &= writeReg8(ES8388_ADDR, 0x0F, 0x00); // ADCControl7: unmute ADC
     ok &= writeReg8(ES8388_ADDR, 0x10, 0x00); // LADCVOL: 0 dB
     ok &= writeReg8(ES8388_ADDR, 0x11, 0x00); // RADCVOL: 0 dB
-    ok &= writeReg8(ES8388_ADDR, 0x12, 0xE2); // ALC on gentle
+    ok &= writeReg8(ES8388_ADDR, 0x12, 0x00); // ALCControl1: off so full +24dB PGA applies
 
     // Power up DAC & ADC paths + enable both LOUT1/ROUT1 (headphone) & LOUT2/ROUT2 (speaker amp)
     ok &= writeReg8(ES8388_ADDR, 0x02, 0x00); // ChipPower: all up
-    ok &= writeReg8(ES8388_ADDR, 0x03, 0x09); // ADCPower: normal mic bias & ADC on
+    ok &= writeReg8(ES8388_ADDR, 0x03, 0x00); // ADCPower: MICBIAS ON + ADC & AIN powered up
     ok &= writeReg8(ES8388_ADDR, 0x04, 0x3C); // DACPower: LOUT1+ROUT1+LOUT2+ROUT2 enabled
 
     // Default analog output gain (~0 dB / comfortable headroom: 0x1E = 0 dB, 0x21 = +4.5 dB max clean)
@@ -207,13 +208,17 @@ bool a1sCodecPrepareMic(bool enableMic) {
     if (!g_info.initialized) return false;
     if (g_info.type == A1sCodecType::ES8388) {
         if (enableMic) {
-            writeReg8(ES8388_ADDR, 0x03, 0x09); // ADC power on, mic bias on
+            writeReg8(ES8388_ADDR, 0x02, 0x00); // Ensure ADC digital block powered
+            writeReg8(ES8388_ADDR, 0x03, 0x00); // ADC power ON + MICBIAS ON
             writeReg8(ES8388_ADDR, 0x09, 0x88); // +24 dB Mic PGA
             writeReg8(ES8388_ADDR, 0x0A, (g_info.micInput == A1sMicInput::LINE_2) ? 0x50 : 0x00);
-            writeReg8(ES8388_ADDR, 0x10, 0x00);
-            writeReg8(ES8388_ADDR, 0x11, 0x00);
+            writeReg8(ES8388_ADDR, 0x0B, 0x00); // Stereo single-ended
+            writeReg8(ES8388_ADDR, 0x0F, 0x00); // ADC unmuted
+            writeReg8(ES8388_ADDR, 0x10, 0x00); // LADCVOL 0 dB
+            writeReg8(ES8388_ADDR, 0x11, 0x00); // RADCVOL 0 dB
+            writeReg8(ES8388_ADDR, 0x12, 0x00); // ALC off
         } else {
-            writeReg8(ES8388_ADDR, 0x03, 0x09);
+            writeReg8(ES8388_ADDR, 0x03, 0x00);
         }
         return true;
     }

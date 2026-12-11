@@ -13,6 +13,7 @@
 namespace {
 
 I2SClass g_i2s;
+bool g_wledAvailable = true;
 bool g_wledOn = false;
 bool g_nixieMode = false;
 uint32_t g_lastLedMs = 0;
@@ -58,6 +59,7 @@ void wheelRgb(uint8_t pos, uint8_t& r, uint8_t& g, uint8_t& b) {
 }
 
 void updateWled() {
+    if (!g_wledAvailable) return;
     if (!g_wledOn) {
         for (uint8_t i = 0; i < TEST_LED_COUNT; ++i) sendWledPixel(i, 0, 0, 0);
         rmtWrite(LED_STRIP_PIN, g_rmt, TEST_LED_COUNT * 24, RMT_WAIT_FOR_EVER);
@@ -83,7 +85,7 @@ void setStatusLine(const char* msg, uint16_t col = 0x07E0) {
 void playTestTone() {
     setStatusLine("Ses testi caliniyor (440->880 Hz)...", 0x26FF);
     g_i2s.end();
-    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_MIC_DIN, PIN_I2S_MCLK);
+    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, -1, PIN_I2S_MCLK);
     if (!g_i2s.begin(I2S_MODE_STD, 22050, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
         setStatusLine("HATA: I2S TX baslatilamadi!", 0xF9E7);
         return;
@@ -113,14 +115,16 @@ void playTestTone() {
     setStatusLine("Ses testi tamam! Hoparlor/kulaklik OK.", 0x2EA8);
 }
 
-void probeMicInput(A1sMicInput inp, int32_t& peakOut, float& rmsOut, int16_t* monoDst, size_t maxSamples) {
+void probeMicInput(A1sMicInput inp, int32_t& peakOut, float& rmsOut, size_t& gotOut, bool& okOut, int16_t* monoDst, size_t maxSamples) {
     a1sCodecSetMicInput(inp);
     a1sCodecPrepareMic(true);
     g_i2s.end();
-    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_MIC_DIN, PIN_I2S_MCLK);
-    if (!g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
+    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, -1, PIN_MIC_DIN, PIN_I2S_MCLK);
+    okOut = g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    if (!okOut) {
         peakOut = 0;
         rmsOut = 0.0f;
+        gotOut = 0;
         return;
     }
 
@@ -147,6 +151,7 @@ void probeMicInput(A1sMicInput inp, int32_t& peakOut, float& rmsOut, int16_t* mo
     }
     g_i2s.end();
     peakOut = peak;
+    gotOut = gotSamples;
     rmsOut = gotSamples ? static_cast<float>(sqrt(sq / static_cast<double>(gotSamples))) : 0.0f;
 }
 
@@ -158,13 +163,15 @@ void runMicTest() {
 
     int32_t p1 = 0, p2 = 0;
     float r1 = 0.0f, r2 = 0.0f;
-    probeMicInput(A1sMicInput::LINE_1, p1, r1, buf1, SAMPLES);
-    probeMicInput(A1sMicInput::LINE_2, p2, r2, buf2, SAMPLES);
+    size_t g1 = 0, g2 = 0;
+    bool ok1 = false, ok2 = false;
+    probeMicInput(A1sMicInput::LINE_1, p1, r1, g1, ok1, buf1, SAMPLES);
+    probeMicInput(A1sMicInput::LINE_2, p2, r2, g2, ok2, buf2, SAMPLES);
 
     char msg[96];
     snprintf(msg, sizeof(msg), "LIN1 pk=%ld rms=%.0f | LIN2 pk=%ld rms=%.0f",
              static_cast<long>(p1), r1, static_cast<long>(p2), r2);
-    Serial.printf("[HWTEST] %s\n", msg);
+    Serial.printf("[HWTEST] ok1=%d g1=%u ok2=%d g2=%u | %s\n", ok1 ? 1 : 0, static_cast<unsigned>(g1), ok2 ? 1 : 0, static_cast<unsigned>(g2), msg);
     setStatusLine(msg, 0x26FF);
 
     const bool useL2 = (r2 >= r1);
@@ -173,7 +180,7 @@ void runMicTest() {
     const int32_t bestPeak = useL2 ? p2 : p1;
 
     if (playBuf && bestPeak > 20) {
-        g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_MIC_DIN, PIN_I2S_MCLK);
+        g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, -1, PIN_I2S_MCLK);
         if (g_i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
             a1sCodecSetAmp(true);
             float gain = 14000.0f / static_cast<float>(bestPeak);
@@ -250,6 +257,149 @@ void drawNixiePreview() {
     nxUpdate();
 }
 
+void drawDashboard();
+
+bool probeRawConnect(int8_t rxPin, int8_t txPin, uint32_t baud) {
+    Serial2.end();
+    delay(20);
+    Serial2.begin(baud, SERIAL_8N1, rxPin, txPin);
+    delay(40);
+    while (Serial2.available() > 0) Serial2.read();
+
+    const uint8_t endSeq[3] = {0xFF, 0xFF, 0xFF};
+    Serial2.write(endSeq, 3);
+    Serial2.flush();
+    delay(40);
+    while (Serial2.available() > 0) Serial2.read();
+
+    Serial2.print("connect");
+    Serial2.write(endSeq, 3);
+    Serial2.flush();
+
+    uint8_t buf[96]{};
+    size_t len = 0;
+    const uint32_t deadline = millis() + ((baud <= 19200) ? 320U : 220U);
+    while (millis() < deadline && len < sizeof(buf)) {
+        if (Serial2.available() > 0) {
+            buf[len++] = static_cast<uint8_t>(Serial2.read());
+        } else {
+            delay(2);
+        }
+    }
+
+    Serial.printf("[DIAG] rx=%d tx=%d baud=%lu bytes=%u:",
+                  rxPin, txPin, static_cast<unsigned long>(baud), static_cast<unsigned>(len));
+    for (size_t i = 0; i < len && i < 32; ++i) {
+        Serial.printf(" %02X", buf[i]);
+    }
+    if (len > 0) {
+        Serial.print(" '");
+        for (size_t i = 0; i < len && i < 48; ++i) {
+            const char c = (buf[i] >= 0x20 && buf[i] <= 0x7E) ? static_cast<char>(buf[i]) : '.';
+            Serial.print(c);
+        }
+        Serial.print("'");
+    }
+    Serial.println();
+
+    for (size_t i = 0; i + 4 < len; ++i) {
+        if (memcmp(&buf[i], "comok", 5) == 0) return true;
+    }
+    return false;
+}
+
+void sendOneWayColor(int8_t rxPin, int8_t txPin, uint16_t color565) {
+    const uint8_t endSeq[3] = {0xFF, 0xFF, 0xFF};
+    const uint32_t bauds[2] = {9600, 115200};
+    for (uint32_t b : bauds) {
+        Serial2.end();
+        delay(15);
+        Serial2.begin(b, SERIAL_8N1, rxPin, txPin);
+        delay(30);
+        Serial2.write(endSeq, 3);
+        Serial2.print("sleep=0");
+        Serial2.write(endSeq, 3);
+        Serial2.print("dim=100");
+        Serial2.write(endSeq, 3);
+        Serial2.printf("cls %u", static_cast<unsigned>(color565));
+        Serial2.write(endSeq, 3);
+        Serial2.flush();
+        delay(40);
+    }
+}
+
+int8_t runUartDiagnostic() {
+    const int8_t rxCandidates[] = {23, 18, 5, 19};
+    const uint32_t bauds[] = {9600, 115200, 921600};
+
+    for (int8_t rxPin : rxCandidates) {
+        for (uint32_t b : bauds) {
+            if (probeRawConnect(rxPin, NEXTION_UART_TX_PIN, b)) {
+                Serial.printf("[DIAG] FOUND_RX_PIN! Nextion TX -> IO%d (TX=IO%d, baud=%lu)\n",
+                              rxPin, NEXTION_UART_TX_PIN, static_cast<unsigned long>(b));
+                const uint8_t endSeq[3] = {0xFF, 0xFF, 0xFF};
+                uint32_t activeBaud = b;
+                if (b != 921600) {
+                    Serial2.print("baud=921600");
+                    Serial2.write(endSeq, 3);
+                    Serial2.flush();
+                    delay(80);
+                    if (probeRawConnect(rxPin, NEXTION_UART_TX_PIN, 921600)) {
+                        activeBaud = 921600;
+                    } else {
+                        Serial2.end();
+                        delay(15);
+                        Serial2.begin(b, SERIAL_8N1, rxPin, NEXTION_UART_TX_PIN);
+                        delay(30);
+                        Serial2.print("baud=256000");
+                        Serial2.write(endSeq, 3);
+                        Serial2.flush();
+                        delay(80);
+                        if (probeRawConnect(rxPin, NEXTION_UART_TX_PIN, 256000)) {
+                            activeBaud = 256000;
+                        } else if (b != 115200) {
+                            Serial2.end();
+                            delay(15);
+                            Serial2.begin(b, SERIAL_8N1, rxPin, NEXTION_UART_TX_PIN);
+                            delay(30);
+                            Serial2.print("baud=115200");
+                            Serial2.write(endSeq, 3);
+                            Serial2.flush();
+                            delay(80);
+                            if (probeRawConnect(rxPin, NEXTION_UART_TX_PIN, 115200)) {
+                                activeBaud = 115200;
+                            } else {
+                                Serial2.end();
+                                delay(15);
+                                Serial2.begin(b, SERIAL_8N1, rxPin, NEXTION_UART_TX_PIN);
+                                delay(30);
+                            }
+                        }
+                    }
+                }
+                Serial.printf("[DIAG] Active Nextion RX=IO%d TX=IO%d baud=%lu\n",
+                              rxPin, NEXTION_UART_TX_PIN, static_cast<unsigned long>(activeBaud));
+                Serial2.print("bkcmd=0");  Serial2.write(endSeq, 3);
+                Serial2.print("sleep=0");  Serial2.write(endSeq, 3);
+                Serial2.print("page 0");   Serial2.write(endSeq, 3);
+                Serial2.print("sendxy=1"); Serial2.write(endSeq, 3);
+                Serial2.print("dim=100");  Serial2.write(endSeq, 3);
+                Serial2.print("cls 0");    Serial2.write(endSeq, 3);
+                Serial2.flush();
+                delay(40);
+                nxTouchFlush();
+                return rxPin;
+            }
+        }
+    }
+
+    // Restore default pins at 9600 without overwriting dashboard screen
+    Serial2.end();
+    Serial2.begin(9600, SERIAL_8N1, NEXTION_UART_RX_PIN, NEXTION_UART_TX_PIN);
+    Serial.println("[DIAG] All RX candidates returned 0 comok bytes");
+    return -1;
+}
+
 } // namespace
 
 void setup() {
@@ -257,16 +407,43 @@ void setup() {
     delay(200);
     Serial.println("\n=== ESP32-A1S + Nextion NX4827K043 Phase 0 HW Test ===");
 
-    pinMode(DEFAULT_BTN_PTT_PIN, INPUT); // GPIO 36 input-only
-    pinMode(DEFAULT_BTN_VOL_DOWN_PIN, INPUT_PULLUP);
-    pinMode(DEFAULT_BTN_VOL_UP_PIN, INPUT_PULLUP);
-
-    rmtInit(LED_STRIP_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000UL);
-    rmtSetEOT(LED_STRIP_PIN, 0);
-    updateWled();
+    const int8_t diagPins[5] = {22, 19, 23, 18, 5};
+    for (int8_t p : diagPins) pinMode(p, INPUT_PULLDOWN);
+    delay(10);
+    Serial.printf("[DIAG] idle_pd IO22=%d IO19=%d IO23=%d IO18=%d IO5=%d\n",
+                  digitalRead(22), digitalRead(19), digitalRead(23), digitalRead(18), digitalRead(5));
 
     a1sCodecInit();
-    nxInit(1);
+
+    int32_t bp1 = 0, bp2 = 0;
+    float br1 = 0.0f, br2 = 0.0f;
+    size_t bg1 = 0, bg2 = 0;
+    bool bok1 = false, bok2 = false;
+    probeMicInput(A1sMicInput::LINE_1, bp1, br1, bg1, bok1, nullptr, 5600);
+    probeMicInput(A1sMicInput::LINE_2, bp2, br2, bg2, bok2, nullptr, 5600);
+    Serial.printf("[HWTEST-BOOT] LIN1 ok=%d got=%u pk=%ld rms=%.0f | LIN2 ok=%d got=%u pk=%ld rms=%.0f\n",
+                  bok1 ? 1 : 0, static_cast<unsigned>(bg1), static_cast<long>(bp1), br1,
+                  bok2 ? 1 : 0, static_cast<unsigned>(bg2), static_cast<long>(bp2), br2);
+
+    int8_t activeRxPin = NEXTION_UART_RX_PIN;
+    if (!nxInit(1)) {
+        const int8_t found = runUartDiagnostic();
+        if (found >= 0) activeRxPin = found;
+    }
+
+    pinMode(DEFAULT_BTN_PTT_PIN, INPUT); // GPIO 36 input-only
+    pinMode(DEFAULT_BTN_VOL_DOWN_PIN, (activeRxPin == DEFAULT_BTN_VOL_DOWN_PIN) ? INPUT : INPUT_PULLUP);
+    pinMode(DEFAULT_BTN_VOL_UP_PIN, (activeRxPin == DEFAULT_BTN_VOL_UP_PIN) ? INPUT : INPUT_PULLUP);
+
+    if (activeRxPin == LED_STRIP_PIN) {
+        g_wledAvailable = false;
+        Serial.println("[DIAG] Skipping RMT WLED init because WLED pin matches active UART2 RX");
+    } else {
+        rmtInit(LED_STRIP_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000UL);
+        rmtSetEOT(LED_STRIP_PIN, 0);
+        updateWled();
+    }
+
     drawDashboard();
 }
 
@@ -285,7 +462,7 @@ void loop() {
             else if (btn == 2) {
                 g_wledOn = !g_wledOn;
                 updateWled();
-                setStatusLine(g_wledOn ? "WLED Gokkusagi ACIK (GPIO 23)" : "WLED KAPALI", g_wledOn ? 0xA37F : 0xDEFB);
+                setStatusLine(g_wledOn ? "WLED Gokkusagi ACIK (GPIO 19)" : "WLED KAPALI", g_wledOn ? 0xA37F : 0xDEFB);
             } else if (btn == 3) {
                 drawNixiePreview();
             }

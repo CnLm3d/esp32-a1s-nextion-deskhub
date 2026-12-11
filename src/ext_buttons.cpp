@@ -74,7 +74,7 @@ uint8_t sanitizeBtnPin(uint8_t req, const DeviceConfig& cfg, uint8_t usedA = BTN
 } // namespace
 
 bool extBtnIsValidPin(uint8_t pin) {
-    return (pin == 36 || pin == 18 || pin == 5 || pin == 13 || pin == 14 || pin == 15 || pin == 23 || pin == 4);
+    return (pin == 36 || pin == 18 || pin == 5 || pin == 13 || pin == 14 || pin == 15 || pin == 4);
 }
 
 void extButtonsApplyConfig(const DeviceConfig& cfg) {

@@ -46,7 +46,7 @@ uint8_t sanitizeLedPin(uint8_t reqPin) {
     }
     return DEFAULT_LED_PIN;
 #elif defined(ESP32_A1S_AUDIOKIT)
-    if (reqPin == 23 || reqPin == 13 || reqPin == 14 || reqPin == 4) {
+    if (reqPin == 19 || reqPin == 13 || reqPin == 14 || reqPin == 4) {
         return reqPin;
     }
     return DEFAULT_LED_PIN;

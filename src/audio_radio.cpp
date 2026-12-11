@@ -125,7 +125,7 @@ bool startI2S(uint32_t rate) {
         return true;
     }
 #ifdef ESP32_A1S_AUDIOKIT
-    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_MIC_DIN, PIN_I2S_MCLK);
+    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, -1, PIN_I2S_MCLK);
 #else
     g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT);
 #endif
@@ -1057,7 +1057,7 @@ bool audioStartMicRx(uint32_t sampleRate) {
     stopI2S();
 #ifdef ESP32_A1S_AUDIOKIT
     a1sCodecPrepareMic(true);
-    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_MIC_DIN, PIN_I2S_MCLK);
+    g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, -1, PIN_MIC_DIN, PIN_I2S_MCLK);
     return g_i2s.begin(I2S_MODE_STD, sampleRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
 #else
     g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, -1, PIN_MIC_DIN);

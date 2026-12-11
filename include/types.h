@@ -107,7 +107,7 @@ struct DeviceConfig {
     uint8_t buzzerPin;
     uint8_t volume;
     bool ledEnabled;
-    uint8_t ledPin;        // ESP32-A1S External WS2812B: 23 (default), 13, 14, 4
+    uint8_t ledPin;        // ESP32-A1S External WS2812B: 19 (default), 13, 14, 4
     uint8_t ledCount;      // 1..60
     uint8_t ledSpeed;      // 10..100
     uint8_t ledBrightness; // 10..80 (%)

@@ -57,12 +57,12 @@ void sendCmdf(const char* fmt, ...) {
 
 bool tryConnect(uint32_t baud, char* modelOut, size_t modelMax) {
     Serial2.updateBaudRate(baud);
-    delay(30);
+    delay(40);
     while (Serial2.available() > 0) Serial2.read();
 
     Serial2.write(NX_END, 3);
     Serial2.flush();
-    delay(20);
+    delay(40);
     while (Serial2.available() > 0) Serial2.read();
 
     Serial2.print("connect");
@@ -71,7 +71,8 @@ bool tryConnect(uint32_t baud, char* modelOut, size_t modelMax) {
 
     char rx[128]{};
     size_t len = 0;
-    const uint32_t deadline = millis() + 260;
+    const uint32_t waitMs = (baud <= 19200) ? 320U : 220U;
+    const uint32_t deadline = millis() + waitMs;
     while (millis() < deadline && len < sizeof(rx) - 1) {
         if (Serial2.available() > 0) {
             const uint8_t b = static_cast<uint8_t>(Serial2.read());
@@ -215,7 +216,7 @@ bool nxInit(uint8_t cfgRotation) {
     Serial2.begin(921600, SERIAL_8N1, NEXTION_UART_RX_PIN, NEXTION_UART_TX_PIN);
     delay(450);
 
-    const uint32_t probeBauds[] = {921600, 256000, 115200, 9600, 57600, 38400};
+    const uint32_t probeBauds[] = {9600, 115200, 921600, 256000, 57600, 38400};
     char model[48]{};
     uint32_t foundBaud = 0;
     for (uint32_t b : probeBauds) {
@@ -226,7 +227,11 @@ bool nxInit(uint8_t cfgRotation) {
     }
 
     const bool ok = (foundBaud != 0);
-    if (ok) {
+    if (!ok) {
+        g_baudRate = 9600;
+        Serial2.updateBaudRate(9600);
+        delay(20);
+    } else {
         g_baudRate = foundBaud;
         if (model[0]) {
             strlcpy(g_modelName, model, sizeof(g_modelName));
