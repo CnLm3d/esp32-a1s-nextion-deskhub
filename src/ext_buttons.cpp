@@ -4,7 +4,7 @@
 
 namespace {
 
-constexpr uint32_t EXT_DEBOUNCE_MS = 25;
+constexpr uint32_t EXT_DEBOUNCE_MS = 45;
 constexpr uint32_t EXT_HOLD_REPEAT_DELAY_MS = 450;
 constexpr uint32_t EXT_HOLD_REPEAT_INTERVAL_MS = 180;
 

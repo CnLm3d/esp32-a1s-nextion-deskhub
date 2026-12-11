@@ -1702,6 +1702,13 @@ void uiNxNightDraw(const DeviceConfig& cfg, const WeatherData& wx) {
 }
 
 void uiNxAiDrawMeter(const AiState& ai) {
+    if (ai.status == AiStatus::RECORDING) {
+        const auto& p = uiPalette();
+        char stBuf[40];
+        snprintf(stBuf, sizeof(stBuf), "Dinleniyor: %.1fs (konuşun)", static_cast<float>(ai.recMs) / 1000.0f);
+        nxFillRect(20, 40, 260, 18, p.surface);
+        nxDrawText(22, 41, stBuf, NxFont::F8X16, p.err, p.surface, false, NxAlign::LEFT);
+    }
     drawAiMeterOnly(ai);
     nxUpdate();
 }
@@ -1782,7 +1789,7 @@ void uiNxAiDraw(const DeviceConfig& cfg, const AiState& ai, int16_t scrollLine) 
     const uint16_t pttBg = recNow ? p.err : 0xA084;
     nxFillRoundRect(12, 192, 336, 42, 8, pttBg);
     nxDrawRoundRect(12, 192, 336, 42, 8, p.err);
-    nxDrawText(180, 205, recNow ? "DİNLENİYOR... BIRAKINCA GÖNDER" : "BASILI TUT & KONUŞ (KEY1)",
+    nxDrawText(180, 205, recNow ? "KAYDEDİLİYOR • DURDURMAK İÇİN DOKUN" : "KONUŞ (DOKUN veya BASILI TUT)",
                NxFont::F8X16, 0xFFFF, pttBg, false, NxAlign::CENTER);
 
     nxFillRoundRect(356, 192, 112, 42, 8, p.cardTop);

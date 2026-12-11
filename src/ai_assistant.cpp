@@ -20,7 +20,7 @@ namespace {
 
 constexpr uint32_t AI_REC_RATE      = 16000;
 constexpr uint32_t AI_MAX_REC_MS    = 10000;
-constexpr uint32_t AI_MIN_REC_MS    = 350;
+constexpr uint32_t AI_MIN_REC_MS    = 450;
 constexpr size_t   AI_MAX_FRAMES    = (AI_REC_RATE * AI_MAX_REC_MS) / 1000;
 constexpr size_t   AI_HISTORY_TURNS = 3;
 
@@ -473,14 +473,27 @@ uint8_t* recordPttWav(size_t& wavBytesOut, uint32_t& durMsOut) {
         const size_t gotFrames = got / FRAME_BYTES;
         if (gotFrames == 0) break;
 
+        int64_t cSumL = 0, cSumR = 0;
+        for (size_t i = 0; i < gotFrames; ++i) {
+#ifdef ESP32_A1S_AUDIOKIT
+            cSumL += static_cast<int32_t>(rawBuf[(frames + i) * 2U]);
+            cSumR += static_cast<int32_t>(rawBuf[(frames + i) * 2U + 1U]);
+#else
+            cSumL += (rawBuf[(frames + i) * 2U] >> 14);
+            cSumR += (rawBuf[(frames + i) * 2U + 1U] >> 14);
+#endif
+        }
+        const int32_t cMeanL = static_cast<int32_t>(cSumL / static_cast<int64_t>(gotFrames));
+        const int32_t cMeanR = static_cast<int32_t>(cSumR / static_cast<int64_t>(gotFrames));
+
         int32_t blkPeak = 0;
         for (size_t i = 0; i < gotFrames; ++i) {
 #ifdef ESP32_A1S_AUDIOKIT
-            const int32_t aL = abs(static_cast<int32_t>(rawBuf[(frames + i) * 2U]));
-            const int32_t aR = abs(static_cast<int32_t>(rawBuf[(frames + i) * 2U + 1U]));
+            const int32_t aL = abs(static_cast<int32_t>(rawBuf[(frames + i) * 2U]) - cMeanL);
+            const int32_t aR = abs(static_cast<int32_t>(rawBuf[(frames + i) * 2U + 1U]) - cMeanR);
 #else
-            const int32_t aL = abs(rawBuf[(frames + i) * 2U] >> 14);
-            const int32_t aR = abs(rawBuf[(frames + i) * 2U + 1U] >> 14);
+            const int32_t aL = abs((rawBuf[(frames + i) * 2U] >> 14) - cMeanL);
+            const int32_t aR = abs((rawBuf[(frames + i) * 2U + 1U] >> 14) - cMeanR);
 #endif
             const int32_t a = max(aL, aR);
             if (a > blkPeak) blkPeak = a;
@@ -539,6 +552,19 @@ uint8_t* recordPttWav(size_t& wavBytesOut, uint32_t& durMsOut) {
     float gain = (usePeak > 80) ? (18000.0f / static_cast<float>(usePeak)) : 1.0f;
     if (gain > 18.0f) gain = 18.0f;
     if (gain < 0.5f) gain = 0.5f;
+
+    Serial.printf("[AI-REC] dur=%lums frames=%u meanL=%ld acPeakL=%ld meanR=%ld acPeakR=%ld gain=%.2f\n",
+                  static_cast<unsigned long>(durMsOut),
+                  static_cast<unsigned>(frames),
+                  static_cast<long>(meanL), static_cast<long>(peakL),
+                  static_cast<long>(meanR), static_cast<long>(peakR),
+                  gain);
+
+    if (usePeak < 100) {
+        free(rawBuf);
+        setAiStatus(AiStatus::ERROR, "Ses duyulmadı — mikrofona yakın konuşun");
+        return nullptr;
+    }
 
     const size_t pcmBytes = frames * sizeof(int16_t);
     const size_t totalWav = 44U + pcmBytes;

@@ -80,6 +80,10 @@ uint32_t g_volBannerClearAtMs = 0;
 // Touch & physical PTT tracking
 bool g_touchPttRecording = false;
 bool g_extPttRecording = false;
+uint32_t g_touchPttDownAtMs = 0;
+bool g_touchPttToggleMode = false;
+uint32_t g_extPttDownAtMs = 0;
+bool g_extPttToggleMode = false;
 bool g_globalPttActive = false;
 PageId g_globalPttReturnPage = PageId::CLOCK;
 bool g_globalPttResumeRadio = false;
@@ -218,6 +222,8 @@ void enterPage(PageId nextPage) {
         }
         g_touchPttRecording = false;
         g_extPttRecording = false;
+        g_touchPttToggleMode = false;
+        g_extPttToggleMode = false;
     }
 
     g_volBannerClearAtMs = 0;
@@ -252,6 +258,7 @@ void enterPage(PageId nextPage) {
         radioStop();
         g_aiScrollLine = 0;
         g_touchPttRecording = false;
+        g_touchPttToggleMode = false;
         aiCopyState(g_ai);
     }
 }
@@ -480,17 +487,35 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
         g_volBannerClearAtMs = 0;
     }
 
-    // 1) AI Chat touch-hold PTT handling
+    // 1) AI Chat smart tap-toggle / hold-to-talk PTT handling
     if (g_page == PageId::AI_CHAT) {
-        if (ev.pressedEdge && ev.x >= 12 && ev.x <= 348 && ev.y >= 190 && ev.y <= 236 && !g_extPttRecording) {
-            g_touchPttRecording = true;
-            g_aiScrollLine = 0;
-            aiStartRecording();
+        if (ev.pressedEdge && ev.x >= 12 && ev.x <= 348 && ev.y >= 190 && ev.y <= 236) {
+            if (g_touchPttRecording || g_extPttRecording || aiGetStatus() == AiStatus::RECORDING) {
+                g_touchPttRecording = false;
+                g_touchPttToggleMode = false;
+                g_extPttRecording = false;
+                g_extPttToggleMode = false;
+                aiStopRecording(true);
+            } else {
+                const AiStatus curSt = aiGetStatus();
+                if (curSt == AiStatus::IDLE || curSt == AiStatus::ERROR) {
+                    g_touchPttRecording = true;
+                    g_touchPttToggleMode = false;
+                    g_touchPttDownAtMs = now;
+                    g_aiScrollLine = 0;
+                    aiStartRecording();
+                }
+            }
             return;
         }
-        if (ev.releasedEdge && g_touchPttRecording) {
-            g_touchPttRecording = false;
-            aiStopRecording(true);
+        if (ev.releasedEdge && g_touchPttRecording && !g_touchPttToggleMode) {
+            if ((now - g_touchPttDownAtMs) < 650UL) {
+                // Quick tap or resistive touch pressure dip -> keep recording in tap-toggle mode
+                g_touchPttToggleMode = true;
+            } else {
+                g_touchPttRecording = false;
+                aiStopRecording(true);
+            }
             return;
         }
     }
@@ -1127,27 +1152,45 @@ void loop() {
             adjustVolumeBySteps(eb.volSteps, now);
         }
         if (eb.pttPressedEdge && g_ringingIdx < 0 && !g_updatePromptOpen) {
-            if (g_page == PageId::NIGHT) {
-                g_nightWakeUntilMs = now + 120000UL;
-                g_page = PageId::CLOCK;
+            if (g_extPttRecording || g_touchPttRecording || aiGetStatus() == AiStatus::RECORDING) {
+                g_extPttRecording = false;
+                g_extPttToggleMode = false;
+                g_touchPttRecording = false;
+                g_touchPttToggleMode = false;
+                aiStopRecording(true);
+            } else {
+                const AiStatus curSt = aiGetStatus();
+                if (curSt == AiStatus::IDLE || curSt == AiStatus::ERROR) {
+                    if (g_page == PageId::NIGHT) {
+                        g_nightWakeUntilMs = now + 120000UL;
+                        g_page = PageId::CLOCK;
+                    }
+                    if (g_page != PageId::AI_CHAT) {
+                        g_globalPttActive = true;
+                        g_globalPttReturnPage = g_page;
+                        g_globalPttResumeRadio = radioIsPlaying();
+                        g_globalPttRadioIdx = g_cfg.radioActiveIdx;
+                        g_globalPttActionChangedPage = false;
+                        g_globalPttActionChangedRadio = false;
+                        g_globalPttReturnAtMs = 0;
+                        enterPage(PageId::AI_CHAT);
+                    }
+                    g_extPttRecording = true;
+                    g_extPttToggleMode = false;
+                    g_extPttDownAtMs = now;
+                    g_aiScrollLine = 0;
+                    aiStartRecording();
+                }
             }
-            if (g_page != PageId::AI_CHAT) {
-                g_globalPttActive = true;
-                g_globalPttReturnPage = g_page;
-                g_globalPttResumeRadio = radioIsPlaying();
-                g_globalPttRadioIdx = g_cfg.radioActiveIdx;
-                g_globalPttActionChangedPage = false;
-                g_globalPttActionChangedRadio = false;
-                g_globalPttReturnAtMs = 0;
-                enterPage(PageId::AI_CHAT);
-            }
-            g_extPttRecording = true;
-            g_aiScrollLine = 0;
-            aiStartRecording();
         }
-        if (eb.pttReleasedEdge && g_extPttRecording) {
-            g_extPttRecording = false;
-            aiStopRecording(true);
+        if (eb.pttReleasedEdge && g_extPttRecording && !g_extPttToggleMode) {
+            if ((now - g_extPttDownAtMs) < 650UL) {
+                // Short click on KEY1 -> keep recording until second press or red touch button
+                g_extPttToggleMode = true;
+            } else {
+                g_extPttRecording = false;
+                aiStopRecording(true);
+            }
         }
     }
 
@@ -1196,7 +1239,7 @@ void loop() {
             }
         }
         if (g_globalPttReturnAtMs != 0 && now >= g_globalPttReturnAtMs &&
-            aiGetStatus() == AiStatus::IDLE && !g_extPttRecording) {
+            aiGetStatus() == AiStatus::IDLE && !g_extPttRecording && !g_touchPttRecording) {
             g_globalPttReturnAtMs = 0;
             const bool retPage = !g_globalPttActionChangedPage;
             const bool resumeRad = !g_globalPttActionChangedRadio && g_globalPttResumeRadio;
@@ -1283,6 +1326,12 @@ void loop() {
             if (g_page == PageId::MUSIC) g_dirty = true;
         }
         aiCopyState(g_ai);
+        if (g_ai.status != AiStatus::RECORDING && (now - max(g_touchPttDownAtMs, g_extPttDownAtMs)) > 600UL) {
+            g_touchPttRecording = false;
+            g_touchPttToggleMode = false;
+            g_extPttRecording = false;
+            g_extPttToggleMode = false;
+        }
         if (g_ai.updatedAtMs != g_lastAiUpdatedMs) {
             g_lastAiUpdatedMs = g_ai.updatedAtMs;
             if (g_page == PageId::AI_CHAT) {
