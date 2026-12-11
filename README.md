@@ -15,15 +15,21 @@
 
 ## Donanım Bağlantı Haritası (`DIP Switch 1..5 = OFF`)
 
-> [!CAUTION]
-> **PSRAM Uyarısı:** ESP32-A1S'te **`GPIO 16` ve `GPIO 17`** dahili PSRAM'e bağlıdır — **KESİNLİKLE UART olarak bağlamayın!** Nextion UART2 için **`GPIO 22` (`TX2`)** ve **`GPIO 19` (`RX2`)** kullanın. Arka **DIP Switch 1..5 = `OFF`** bırakılmalı ve SD kart takılı olmamalıdır.
+![ESP32-Audio-Kit V2.2 ve Nextion NX4827K043 Fiziksel Bağlantı Şeması](docs/media/a1s_nextion_pinout_guide.png)
 
-| İşlev | ESP32-A1S Pini | Karşı Taraf / Açıklama |
+> [!CAUTION]
+> **5V & PSRAM Uyarısı:** Audio Kit V2.2 üst 14-pin header'ında **`5V` pini yoktur** (Pin 6 ve 7 sadece `3V3`'tür — Nextion `+5V` kablosunu kesinlikle `3V3`'e bağlamayın, harici `5V/2A` adaptör + ortak `GND` kullanın). Ayrıca **`GPIO 16` ve `GPIO 17`** dahili PSRAM'e bağlıdır — UART olarak bağlamayın. Arka **DIP Switch 1..5 = `OFF`** bırakılmalı, SD kart takılı olmamalı ve `KEY3` (`IO19`) / `KEY4` (`IO23`) tuşlarına basılmamalıdır.
+
+**Üst 14-Pin Header Sırası (Pin 1 → Pin 14):**
+`1:GND | 2:IO0 | 3:RST | 4:TX0 | 5:RX0 | 6:3V3 | 7:3V3 | 8:IO21 | 9:IO22 | 10:IO19 | 11:IO23 | 12:IO18 | 13:IO5 | 14:GND`
+
+| İşlev | ESP32-A1S Pini / Yeri | Karşı Taraf / Açıklama |
 |:---|:---:|:---|
-| **Nextion Güç** | `5V` (2A adaptör) & `GND` | Nextion `+5V` ve `GND` *(3.3V ile beslemeyin)* |
-| **Nextion UART TX** | **`GPIO 22`** | Nextion **`RX`** (`921600` baud) |
-| **Nextion UART RX** | **`GPIO 19`** | Nextion **`TX`** (`3.3V` TTL) |
-| **Harici WLED (`WS2812B`)** | **`GPIO 23`** *(seçilebilir: `23/13/14/4`)* | `330Ω` direnç + `5V` şerit besleme + ortak `GND` |
+| **Nextion Güç (`+5V` Kırmızı)** | Harici `5V / 2A` kaynak *(3V3'e bağlama!)* | Nextion `+5V` & Audio Kit `POWER` USB aynı 5V kaynaktan |
+| **Ortak Şase (`GND` Siyah)** | Header **Pin 1** *(veya Pin 14)* `GND` | Nextion `GND` + `5V` adaptör `GND` ortaklanır |
+| **Nextion UART RX** | Header **Pin 9 (`IO22`)** | Nextion **`RX` (Sarı)** — `TX2 → RX` çapraz (`921600` baud) |
+| **Nextion UART TX** | Header **Pin 10 (`IO19`)** | Nextion **`TX` (Mavi)** — `TX → RX2` çapraz (`3.3V` TTL) |
+| **Harici WLED (`WS2812B`)** | Header **Pin 11 (`IO23`)** *(seçilebilir: `23/13/14/4`)* | `330Ω` direnç + `5V` şerit besleme + ortak `GND` |
 | **Dahili Tuşlar** | `KEY1=36` (AI PTT), `KEY5=18` (VOL−), `KEY6=5` (VOL+) | Kart üzerinde hazır (`Web UI`'dan değiştirilebilir) |
 | **Dahili Codec I2C / I2S** | `SDA=33, SCL=32` / `MCLK=0, BCK=27, WS=25, DOUT=26, DIN=35` | Kart içi sabit — kablo çekilmez |
 | **Amfi & Kulaklık** | `PA_EN=21`, `HP_DET=39` | Kart içi sabit |
