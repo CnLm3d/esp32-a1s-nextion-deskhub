@@ -75,7 +75,7 @@ constexpr char NTP_SERVER_1[]      = "pool.ntp.org";
 constexpr char NTP_SERVER_2[]      = "tr.pool.ntp.org";
 constexpr char MDNS_HOSTNAME[]     = "deskhub";
 constexpr char DESKHUB_VERSION[]   = "v2.1.0-a1s";
-constexpr char GITHUB_REPO[]       = "CnLm3d/ender3-s1-tft-deskhub";
+constexpr char GITHUB_REPO[]       = "CnLm3d/esp32-a1s-nextion-deskhub";
 constexpr char DESKHUB_TARGET_SLUG[] = "esp32_a1s_nextion_nx4827k043";
 constexpr uint32_t UPDATE_CHECK_INTERVAL_MS = 6UL * 60UL * 60UL * 1000UL;
 

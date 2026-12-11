@@ -2,10 +2,10 @@
 """
 Generate pixel-accurate wiring overlay directly on the user's actual
 Ai-Thinker ESP32-Audio-Kit V2.2 (A247) board photograph (800x694), including:
-  - Exact 2x7 dual-row header pin positions (IO22, IO19, IO23, GND, 3V3 x2)
+  - Exact 2x7 dual-row header pin positions (IO22, IO19 WLED, IO23 TX, GND, 3V3 x2)
   - Onboard +5V solder point option (SL diode left pad / VBUS right of POWER USB)
   - 3x zoomed close-up of the +5V solder pad + 2.2x zoomed close-up of the 2x7 header
-  - DIP Switch 1..5 = OFF warning (photo shows 1-2-3 ON)
+  - DIP Switch setting for KEY2 + 1-bit SD_MMC (1:ON, 2:OFF, 3:ON, 4:OFF, 5:OFF)
 """
 
 import os
@@ -31,10 +31,10 @@ TEXT = (240, 244, 250)
 MUTED = (156, 170, 190)
 
 C_RED = (239, 68, 68)       # +5V
-C_BLUE = (59, 130, 246)     # Nextion TX -> IO19
+C_BLUE = (59, 130, 246)     # Nextion TX -> IO23
 C_YELLOW = (250, 204, 21)   # Nextion RX <- IO22
 C_GND = (203, 213, 225)     # Common GND (silver-white on black PCB)
-C_PURPLE = (192, 132, 252)  # WLED IO23
+C_PURPLE = (192, 132, 252)  # WLED IO19
 C_ORANGE = (249, 115, 22)   # DIP warning
 C_GREEN = (34, 197, 94)
 
@@ -139,7 +139,7 @@ def build_diagram():
     d.text((48, 26), "ESP32-Audio-Kit V2.2 (Gerçek Kart)  ->  Nextion NX4827K043 + 5V Lehim Noktası", font=F_TITLE, fill=TEXT)
     d.text(
         (48, 59),
-        "Sağ üst 2x7 Header Alt Sıra (IO22, IO19, IO23, GND)  •  POWER USB yanı SL Diyotu (+5V Lehim)  •  DIP 1..5 AŞAĞI (OFF)!",
+        "Sağ üst 2x7 Header Alt Sıra (IO22, IO19 WLED, IO23, GND)  •  POWER USB yanı SL Diyotu (+5V Lehim)  •  DIP 1:ON, 3:ON",
         font=F_SUB,
         fill=MUTED,
     )
@@ -157,8 +157,8 @@ def build_diagram():
     # Exact calibrated pixel positions on 800x694 photo
     # Bottom row of 2x7 header (y=94 tips)
     p_io22 = pc(576, 94)   # Yellow <- Nextion RX
-    p_io19 = pc(599, 94)   # Blue   -> Nextion TX
-    p_io23 = pc(622, 94)   # Purple -> WLED DIN
+    p_io19 = pc(599, 94)   # Purple -> WLED DIN (330 ohm)
+    p_io23 = pc(622, 94)   # Blue   -> Nextion TX
     p_gnd  = pc(690, 94)   # Silver -> Common GND
 
     # Top row of 2x7 header: 3V3 x2 (y=74 tips)
@@ -168,10 +168,10 @@ def build_diagram():
     # +5V Solder point: left pad of horizontal SL Schottky diode next to POWER Micro-USB Pin 1
     p_5v_pad = pc(110, 440)
 
-    # Draw warning box on DIP Switch (x=282..406, y=338..422) — notice 1-2-3 are UP (ON) in photo!
+    # Draw DIP Switch note box (x=282..406, y=338..422) — 1:ON (KEY2), 2:OFF, 3:ON (SD_CMD), 4-5:OFF
     dip_box = (PX + 278, PY + 336, PX + 408, PY + 422)
     d.rounded_rectangle(dip_box, radius=6, outline=C_ORANGE, width=3)
-    pill(d, (PX + 225, PY + 426, PX + 462, PY + 450), "DIP 1..5 AŞAĞI (OFF) YAP! (1-2-3 ON)", (154, 52, 18), text_col=TEXT, font=F_XS_B, outline=C_ORANGE)
+    pill(d, (PX + 210, PY + 426, PX + 478, PY + 450), "DIP: 1:ON  2:OFF  3:ON  4:OFF  5:OFF (SD+KEY2)", (154, 52, 18), text_col=TEXT, font=F_XS_B, outline=C_ORANGE)
 
     # Draw highlight on POWER Micro-USB (x=32..96, y=412..486)
     d.rounded_rectangle((PX + 32, PY + 412, PX + 96, PY + 486), radius=6, outline=C_RED, width=3)
@@ -183,8 +183,8 @@ def build_diagram():
     # Draw target rings on the active pins on center photo
     draw_target_ring(d, p_5v_pad[0], p_5v_pad[1], 10, C_RED)
     draw_target_ring(d, p_io22[0], p_io22[1], 9, C_YELLOW)
-    draw_target_ring(d, p_io19[0], p_io19[1], 9, C_BLUE)
-    draw_target_ring(d, p_io23[0], p_io23[1], 9, C_PURPLE)
+    draw_target_ring(d, p_io19[0], p_io19[1], 9, C_PURPLE)
+    draw_target_ring(d, p_io23[0], p_io23[1], 9, C_BLUE)
     draw_target_ring(d, p_gnd[0], p_gnd[1], 9, C_GND)
 
     # =========================================================================
@@ -199,9 +199,9 @@ def build_diagram():
 
     wires = [
         ("+5V (VCC)", "Kırmızı", C_RED, "SL diyot SOL bacağı (VBUS +5V)", 178),
-        ("TX", "Mavi", C_BLUE, "2x7 Alt Sıra -> IO19 (P3)", 234),
-        ("RX", "Sarı", C_YELLOW, "2x7 Alt Sıra <- IO22 (P2)", 290),
-        ("GND", "Siyah", C_GND, "2x7 Alt Sıra -> GND (En sağ)", 346),
+        ("TX", "Mavi", C_BLUE, "2x7 Alt Sıra -> IO23 (4. Pin)", 234),
+        ("RX", "Sarı", C_YELLOW, "2x7 Alt Sıra <- IO22 (2. Pin)", 290),
+        ("GND", "Siyah", C_GND, "2x7 Alt Sıra -> GND (7. Pin)", 346),
     ]
     for wpin, wcol_name, wcol, wtarget, wy in wires:
         rrect(d, (LX0 + 18, wy, LX1 - 18, wy + 46), r=8, fill=PANEL_ALT, outline=wcol, width=2)
@@ -271,8 +271,8 @@ def build_diagram():
     # Mark active bottom row pins inside zoom
     zoom_pins = [
         (576, 94, C_YELLOW, "IO22"),
-        (599, 94, C_BLUE, "IO19"),
-        (622, 94, C_PURPLE, "IO23"),
+        (599, 94, C_PURPLE, "IO19"),
+        (622, 94, C_BLUE, "IO23"),
         (690, 94, C_GND, "GND"),
     ]
     for zpx, zpy, zcol, zname in zoom_pins:
@@ -284,8 +284,8 @@ def build_diagram():
     d.text((RX0 + 30, 348), "ALT SIRA (Kablolar buraya):", font=F_SMALL_B, fill=GOLD)
     rows_z = [
         ("2. Pin: IO22", "Sarı  -> Nextion RX", C_YELLOW, 370),
-        ("3. Pin: IO19", "Mavi  -> Nextion TX", C_BLUE, 392),
-        ("4. Pin: IO23", "Mor   -> Ops. WLED (330Ω)", C_PURPLE, 414),
+        ("3. Pin: IO19", "Mor   -> Harici WLED (330Ω)", C_PURPLE, 392),
+        ("4. Pin: IO23", "Mavi  -> Nextion TX", C_BLUE, 414),
         ("7. Pin: GND",  "Siyah -> Nextion GND", C_GND, 436),
     ]
     for k_left, k_right, k_col, ky in rows_z:
@@ -304,11 +304,11 @@ def build_diagram():
 
     # Bottom-Right Card: Kritik Kart Uyarıları
     rrect(d, (RX0, 668, RX1, 804), r=14, fill=PANEL, outline=C_ORANGE, width=2)
-    d.text((RX0 + 18, 682), "5. Önemli Uyarılar (Kart V2.2 A247)", font=F_H2, fill=C_ORANGE)
-    d.text((RX0 + 18, 708), "• DIP 1..5: Fotoğrafta 1-2-3 YUKARI (ON) —", font=F_SMALL_B, fill=C_YELLOW)
-    d.text((RX0 + 28, 726), "hepsini AŞAĞI (OFF) konuma alın!", font=F_SMALL_B, fill=TEXT)
-    d.text((RX0 + 18, 748), "• Audio Kit microSD yuvası BOŞ bırakılacak.", font=F_SMALL, fill=MUTED)
-    d.text((RX0 + 18, 768), "• KEY3 (IO19) ve KEY4 (IO23) basılı kalmamalı.", font=F_SMALL, fill=MUTED)
+    d.text((RX0 + 18, 682), "5. Önemli Uyarılar (V2.2 A237 / A247)", font=F_H2, fill=C_ORANGE)
+    d.text((RX0 + 18, 708), "• DIP 1:ON (KEY2), 2:OFF, 3:ON (SD_CMD), 4-5:OFF!", font=F_SMALL_B, fill=C_YELLOW)
+    d.text((RX0 + 28, 726), "(Fotoğrafta 2 ON görünüyor — 2'yi aşağı/OFF indir)", font=F_SMALL, fill=TEXT)
+    d.text((RX0 + 18, 748), "• 1-bit microSD (.mp3) destekli! USB flash'ta kartı çıkar.", font=F_SMALL, fill=MUTED)
+    d.text((RX0 + 18, 768), "• KEY3 (IO19 WLED) ve KEY4 (IO23 TX) basılmamalı.", font=F_SMALL, fill=MUTED)
 
     # =========================================================================
     # 5. CLEAN LEADER WIRES CONNECTING REAL PHOTO PINS TO LEFT & RIGHT CARDS
@@ -316,17 +316,17 @@ def build_diagram():
     # +5V (Red) from Nextion card -> route cleanly above POWER USB (y=PY+396) down to SL left pad (p_5v_pad)
     draw_wire(d, [(LX1 - 4, 201), (420, 201), (420, PY + 396), (p_5v_pad[0], PY + 396), (p_5v_pad[0], p_5v_pad[1] - 10)], C_RED, width=4)
 
-    # Nextion TX (Blue) -> p_io19 (PX+599, PY+94) — route OVER top of board margin (y=96) cleanly!
-    draw_wire(d, [(LX1 - 4, 257), (414, 257), (414, 96), (p_io19[0], 96), (p_io19[0], p_io19[1] - 10)], C_BLUE, width=4)
+    # Nextion TX (Blue) -> p_io23 (PX+622, PY+94) — route OVER top of board margin (y=114) cleanly!
+    draw_wire(d, [(LX1 - 4, 257), (414, 257), (414, 114), (p_io23[0], 114), (p_io23[0], p_io23[1] - 10)], C_BLUE, width=4)
 
     # Nextion RX (Yellow) <- p_io22 (PX+576, PY+94)
-    draw_wire(d, [(LX1 - 4, 313), (424, 313), (424, 108), (p_io22[0], 108), (p_io22[0], p_io22[1] - 10)], C_YELLOW, width=4)
+    draw_wire(d, [(LX1 - 4, 313), (424, 313), (424, 128), (p_io22[0], 128), (p_io22[0], p_io22[1] - 10)], C_YELLOW, width=4)
 
     # Nextion GND (Silver) -> p_gnd (PX+690, PY+94)
-    draw_wire(d, [(LX1 - 4, 369), (406, 369), (406, 90), (p_gnd[0], 90), (p_gnd[0], p_gnd[1] - 10)], C_GND, width=4)
+    draw_wire(d, [(LX1 - 4, 369), (406, 369), (406, 98), (p_gnd[0], 98), (p_gnd[0], p_gnd[1] - 10)], C_GND, width=4)
 
-    # Optional WLED (Purple dashed) from p_io23 up to Right Panel header legend
-    draw_wire(d, [(p_io23[0], p_io23[1] - 10), (p_io23[0], 124), (RX0 + 4, 124)], C_PURPLE, width=3, dashed=True)
+    # Optional WLED (Purple dashed) from p_io19 up to Right Panel header legend
+    draw_wire(d, [(p_io19[0], p_io19[1] - 10), (p_io19[0], 144), (RX0 + 4, 144)], C_PURPLE, width=3, dashed=True)
 
     # =========================================================================
     # 6. BOTTOM CHECKLIST BAR
@@ -337,7 +337,7 @@ def build_diagram():
             "Adım 1 — +5V Lehim & Güç Doğrulama",
             C_RED,
             [
-                "1) POWER USB'ye 5V/2A adaptörü tak (UART portu boş veya PC'ye bağlı).",
+                "1) POWER USB'ye 5V/2A adaptörü tak (3V3 pinine KESİNLİKLE +5V bağlama!).",
                 "2) Multimetre ile SL diyotu SOL bacağı <-> GND arasını +5.0V (±0.2V) ölç.",
                 "3) Kırmızı +5V kabloyu ince uçlu havyayla SL diyotunun SOL pedine lehimle.",
             ],
@@ -347,17 +347,17 @@ def build_diagram():
             C_BLUE,
             [
                 "• 2x7 Header ALT SIRADA soldan sayarak:",
-                "  2. pin (IO22) = Sarı RX  |  3. pin (IO19) = Mavi TX",
-                "  4. pin (IO23) = Mor WLED (+330Ω)  |  7. pin (GND) = Siyah GND",
+                "  2. pin (IO22) = Sarı RX   |  3. pin (IO19) = Mor WLED (+330Ω)",
+                "  4. pin (IO23) = Mavi TX   |  7. pin (GND)  = Siyah GND",
             ],
         ),
         (
-            "Adım 3 — İlk Açılış Kontrolü",
+            "Adım 3 — DIP Ayarı & Tuşlar (SD MP3 + KEY2)",
             C_GREEN,
             [
-                "• DIP 1..5 tamamen AŞAĞI (OFF) ve SD kart yuvası BOŞ.",
-                "• Kısa devre kontrolünden sonra enerji ver -> Nextion açılır.",
-                "• Sorun olursa Nextion TX/RX yerini değil, IO19/IO22 sırasını kontrol et.",
+                "• DIP Switch: 1:ON (KEY2), 2:OFF, 3:ON (SD_CMD), 4:OFF, 5:OFF.",
+                "• KEY1: AI Bas-Konuş • KEY2: Çal/Dur (uzun: Gece) • KEY5/6: Ses & Parça.",
+                "• İlk USB yazılım yüklerken microSD kartı çıkar (IO2 boot strapping pini).",
             ],
         ),
     ]

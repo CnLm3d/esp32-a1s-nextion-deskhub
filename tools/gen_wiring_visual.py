@@ -34,10 +34,10 @@ MUTED = (152, 166, 188)
 DIM = (100, 114, 134)
 
 C_RED = (239, 68, 68)       # +5V
-C_BLUE = (59, 130, 246)     # Nextion TX -> IO19
+C_BLUE = (59, 130, 246)     # Nextion TX -> IO23
 C_YELLOW = (245, 158, 11)   # Nextion RX <- IO22
 C_GND = (186, 196, 212)     # Common GND
-C_PURPLE = (168, 85, 247)   # WLED IO23
+C_PURPLE = (168, 85, 247)   # WLED IO19
 C_GREEN = (34, 197, 94)     # Safe / OK
 
 
@@ -140,11 +140,11 @@ def build_diagram():
     d.text((54, 29), "ESP32-Audio-Kit V2.2  +  Nextion NX4827K043  Fiziksel Kablo Bağlantı Şeması", font=F_TITLE, fill=TEXT)
     d.text(
         (54, 63),
-        "Üst 14-Pin Header Sırası (Pin 1..14)  •  UART2 Çapraz (TX <-> RX)  •  5V/2A Besleme + Ortak GND  •  Harici WLED (IO23)",
+        "Üst 14-Pin Header Sırası (Pin 1..14)  •  UART2 Çapraz (TX2:22, RX2:23)  •  5V/2A Besleme + Ortak GND  •  Harici WLED (IO19)",
         font=F_SUB,
         fill=MUTED,
     )
-    pill(d, (W - 220, 38, W - 54, 72), "DIP 1..5 = OFF", (220, 38, 38), text_col=TEXT, font=F_PIN)
+    pill(d, (W - 246, 38, W - 54, 72), "DIP: 1:ON 3:ON", (220, 38, 38), text_col=TEXT, font=F_PIN)
 
     # =========================================================================
     # 2. LEFT COLUMN: NEXTION NX4827K043 REAR VIEW
@@ -221,7 +221,7 @@ def build_diagram():
     # =========================================================================
     rrect(d, (746, 110, 1648, 488), r=14, fill=PANEL, outline=BORDER, width=2)
     d.text((768, 124), "3. Ai-Thinker ESP32-Audio-Kit V2.2 (Kart Üst Görünüm)", font=F_H2, fill=TEXT)
-    d.text((768, 148), "Üst 14-Pin Header konumu  •  POWER Micro-USB sağda  •  DIP Switch 1..5 = OFF", font=F_SMALL, fill=MUTED)
+    d.text((768, 148), "Üst 14-Pin Header konumu  •  POWER Micro-USB sağda  •  DIP 1:ON, 2:OFF, 3:ON, 4-5:OFF", font=F_SMALL, fill=MUTED)
 
     pcb_x0, pcb_y0, pcb_x1, pcb_y1 = 814, 174, 1528, 466
     rrect(d, (pcb_x0, pcb_y0, pcb_x1, pcb_y1), r=12, fill=PCB_BLACK, outline=(75, 85, 102), width=2)
@@ -240,9 +240,9 @@ def build_diagram():
         if pname == "IO22":
             col_pad = C_YELLOW
         elif pname == "IO19":
-            col_pad = C_BLUE
-        elif pname == "IO23":
             col_pad = C_PURPLE
+        elif pname == "IO23":
+            col_pad = C_BLUE
         elif pname == "GND":
             col_pad = C_GND
         elif pname == "3V3":
@@ -267,18 +267,20 @@ def build_diagram():
     d.ellipse((pcb_x0 + 96, 336, pcb_x0 + 124, 364), fill=(175, 182, 195), outline=TEXT, width=1)
     text_c(d, (pcb_x0 + 110, 374), "MIC2", F_SMALL, fill=MUTED)
 
-    # microSD slot
-    rrect(d, (872, 384, 982, 416), r=4, fill=(92, 102, 118), outline=(170, 180, 196), width=1)
-    text_c(d, (927, 400), "TF/SD (Boş)", F_PIN_SM, fill=TEXT)
+    # microSD slot (1-bit SD_MMC active)
+    rrect(d, (868, 384, 990, 416), r=4, fill=(28, 78, 86), outline=(56, 189, 248), width=1)
+    text_c(d, (929, 400), "TF/SD (1-bit MP3)", F_PIN_SM, fill=TEXT)
 
-    # DIP Switch
-    rrect(d, (1312, 246, 1416, 308), r=5, fill=(185, 28, 28), outline=(248, 113, 113), width=2)
+    # DIP Switch (1:ON, 2:OFF, 3:ON, 4:OFF, 5:OFF)
+    rrect(d, (1308, 246, 1420, 308), r=5, fill=(185, 28, 28), outline=(248, 113, 113), width=2)
     text_c(d, (1364, 259), "DIP 1..5", F_SMALL_B, fill=TEXT)
     for di in range(5):
         sx = 1322 + di * 18
         d.rectangle((sx, 270, sx + 12, 290), fill=(245, 245, 245))
-        d.rectangle((sx + 2, 280, sx + 10, 288), fill=(24, 24, 28))
-    text_c(d, (1364, 299), "HEPSİ OFF", F_SMALL_B, fill=(254, 226, 226))
+        is_on = di in (0, 2)
+        ky0 = 272 if is_on else 280
+        d.rectangle((sx + 2, ky0, sx + 10, ky0 + 8), fill=(22, 163, 74) if is_on else (24, 24, 28))
+    text_c(d, (1364, 299), "1:ON  3:ON", F_SMALL_B, fill=(254, 226, 226))
 
     # Right Edge Peripherals
     rrect(d, (pcb_x1 - 54, 218, pcb_x1 + 10, 254), r=4, fill=(160, 170, 185), outline=TEXT, width=2)
@@ -301,9 +303,9 @@ def build_diagram():
         ("RST", (90, 100, 118), False),
         ("BOOT", (90, 100, 118), False),
         ("KEY1", C_GREEN, False),
-        ("KEY2", (90, 100, 118), False),
-        ("KEY3*", C_BLUE, True),
-        ("KEY4*", C_PURPLE, True),
+        ("KEY2", C_GREEN, False),
+        ("KEY3*", C_PURPLE, True),
+        ("KEY4*", C_BLUE, True),
         ("KEY5", C_GREEN, False),
         ("KEY6", C_GREEN, False),
     ]
@@ -336,8 +338,8 @@ def build_diagram():
         (7, "3V3", C_RED, "TAKMA!", False),
         (8, "IO21", DIM, "Amfi", False),
         (9, "IO22", C_YELLOW, "Nxt RX", True),
-        (10, "IO19", C_BLUE, "Nxt TX", True),
-        (11, "IO23", C_PURPLE, "WLED", True),
+        (10, "IO19", C_PURPLE, "WLED", True),
+        (11, "IO23", C_BLUE, "Nxt TX", True),
         (12, "IO18", DIM, "VOL-", False),
         (13, "IO5", DIM, "VOL+", False),
         (14, "GND", C_GND, "GND(Ydk)", False),
@@ -387,8 +389,8 @@ def build_diagram():
     text_c(d, (1577, 812), "WS2812B Şerit", F_SMALL_B, fill=TEXT)
     text_c(d, (1577, 832), "DIN + 5V + GND", F_XS_B, fill=MUTED)
 
-    p11_x, p11_y = pin_bot_coords[11]  # ~1414.5
-    draw_wire(d, [(p11_x, p11_y + 4), (p11_x, 813), (1448, 813)], C_PURPLE, width=4)
+    p10_io19 = pin_bot_coords[10]  # ~1352.5
+    draw_wire(d, [(p10_io19[0], p10_io19[1] + 4), (p10_io19[0], 813), (1448, 813)], C_PURPLE, width=4)
     draw_wire(d, [(1502, 813), (1514, 813)], C_PURPLE, width=4)
     draw_arrow_head(d, (1516, 813), "right", C_PURPLE, size=6)
 
@@ -405,7 +407,7 @@ def build_diagram():
 
     p1_gnd = pin_bot_coords[1]     # ~794.5
     p9_io22 = pin_bot_coords[9]    # ~1290.5
-    p10_io19 = pin_bot_coords[10]  # ~1352.5
+    p11_io23 = pin_bot_coords[11]  # ~1414.5
 
     # Vertical lanes in corridor x = 516 .. 622 (left of all horizontal pills!)
     # 7A. RED (+5V): Nextion +5V -> 5V/2A PSU (+ junction) -> Audio Kit POWER USB
@@ -437,20 +439,20 @@ def build_diagram():
     draw_wire(d, [nxt_rx, (582, 340), (582, 756), (p9_io22[0], 756), (p9_io22[0], p9_io22[1] + 5)], C_YELLOW, width=5)
     draw_arrow_head(d, (468, 340), "left", C_YELLOW, size=6)
 
-    # 7D. BLUE (Nextion TX -> Audio Kit IO19 Pin 10)
-    draw_wire(d, [nxt_tx, (612, 302), (612, 798), (p10_io19[0], 798), (p10_io19[0], p10_io19[1] + 5)], C_BLUE, width=5)
-    draw_arrow_head(d, (p10_io19[0], p10_io19[1] + 5), "up", C_BLUE, size=6)
+    # 7D. BLUE (Nextion TX -> Audio Kit IO23 Pin 11)
+    draw_wire(d, [nxt_tx, (612, 302), (612, 792), (p11_io23[0], 792), (p11_io23[0], p11_io23[1] + 5)], C_BLUE, width=5)
+    draw_arrow_head(d, (p11_io23[0], p11_io23[1] + 5), "up", C_BLUE, size=6)
 
     # Draw Pills strictly to the RIGHT of all vertical risers (x >= 632) so NO wire ever crosses a pill!
     pill(d, (634, 492, 838, 520), "+5V (Kırmızı) -> Ortak 5V Hattı", (127, 29, 29), text_col=TEXT, font=F_SMALL_B, outline=C_RED)
     pill(d, (884, 742, 1138, 770), "Sarı: Nextion RX <- IO22 (Pin 9)", (120, 53, 15), text_col=(254, 243, 199), font=F_SMALL_B, outline=C_YELLOW)
-    pill(d, (884, 784, 1138, 812), "Mavi: Nextion TX -> IO19 (Pin 10)", (30, 58, 138), text_col=(219, 234, 254), font=F_SMALL_B, outline=C_BLUE)
+    pill(d, (884, 778, 1138, 806), "Mavi: Nextion TX -> IO23 (Pin 11)", (30, 58, 138), text_col=(219, 234, 254), font=F_SMALL_B, outline=C_BLUE)
     pill(d, (578, 824, 776, 852), "Siyah: Ortak GND -> Pin 1", (51, 65, 85), text_col=TEXT, font=F_SMALL_B, outline=C_GND)
 
     # UART2 Crossover info badge in open upper-middle corridor (x=512..730, y=132..242)
     rrect(d, (512, 132, 730, 240), r=10, fill=PANEL_ALT, outline=C_BLUE, width=2)
     text_c(d, (621, 153), "UART2 Çapraz Bağlantı", F_H3, fill=TEXT)
-    text_c(d, (621, 178), "Nextion TX  ->  Audio Kit IO19", F_SMALL_B, fill=C_BLUE)
+    text_c(d, (621, 178), "Nextion TX  ->  Audio Kit IO23", F_SMALL_B, fill=C_BLUE)
     text_c(d, (621, 198), "Nextion RX  <-  Audio Kit IO22", F_SMALL_B, fill=C_YELLOW)
     text_c(d, (621, 220), "3.3V TTL uyumlu (Direnç gerekmez)", F_SMALL, fill=MUTED)
 
@@ -462,7 +464,7 @@ def build_diagram():
             "1) Güç (+5V ve Ortak GND)",
             C_RED,
             [
-                "• Nextion +5V (Kırmızı) -> 5V / 2A adaptör",
+                "• Nextion +5V (Kırmızı) -> SL sol bacak / 5V adaptör",
                 "• 14-pin header'daki 3V3 pinine BAĞLAMAYIN!",
                 "• Nextion GND (Siyah) -> Pin 1 (veya Pin 14) GND",
             ],
@@ -471,27 +473,27 @@ def build_diagram():
             "2) Seri Haberleşme (UART2)",
             C_BLUE,
             [
-                "• Nextion TX (Mavi) -> Audio Kit IO19 (Pin 10)",
+                "• Nextion TX (Mavi) -> Audio Kit IO23 (Pin 11)",
                 "• Nextion RX (Sarı) <- Audio Kit IO22 (Pin 9)",
                 "• GPIO 16 / 17 dahili PSRAM'dir — KULLANMAYIN!",
             ],
         ),
         (
-            "3) Audio Kit DIP & Tuş Uyarısı",
+            "3) DIP Ayarı & Tuşlar (SD+KEY2)",
             C_YELLOW,
             [
-                "• Karttaki DIP Switch 1..5 = OFF konumunda tutun",
-                "• Audio Kit microSD yuvasını BOŞ bırakın",
-                "• KEY3 (IO19) ve KEY4 (IO23) tuşlarına basmayın",
+                "• DIP 1:ON (KEY2), 2:OFF, 3:ON (SD), 4-5:OFF",
+                "• 1-bit microSD (.mp3); USB flash'ta kartı çıkarın",
+                "• KEY3 (IO19 WLED) ve KEY4 (IO23 TX) basmayın",
             ],
         ),
         (
             "4) Harici WLED (Opsiyonel)",
             C_PURPLE,
             [
-                "• Audio Kit IO23 (Pin 11) -> 330Ω direnç -> DIN",
+                "• Audio Kit IO19 (Pin 10) -> 330Ω direnç -> DIN",
                 "• WS2812B şerit +5V ve GND doğrudan 5V/2A'dan",
-                "• Web UI'dan pin 23 / 13 / 14 / 4 seçilebilir",
+                "• Web UI'dan pin 19 / 13 / 14 / 4 seçilebilir",
             ],
         ),
     ]

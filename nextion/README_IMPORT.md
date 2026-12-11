@@ -19,7 +19,7 @@ Bu klasördeki `pics/` (`00..74`, toplam **75 adet PNG**) ve `fonts/` (`0..3`, *
 
 ## 2. Nextion Editor'da Tek Seferlik Derleme (1 Dakika)
 
-1. Nextion Editor'da `ender3-s1-tft-deskhub/nextion/display.HMI` dosyasını açın (veya `NX4827K043_011` `480×272` yeni proje oluşturun ve `fonts/0.zi..3.zi` fontlarını ekleyin).
+1. Hazır çıktı olarak [`display.tft`](display.tft) dosyasını doğrudan kullanabilir veya özelleştirmek için Nextion Editor'da [`display.HMI`](display.HMI) dosyasını açabilirsiniz.
 2. **Picture** sekmesinde mevcut tüm resimleri silip **`nextion/pics/`** klasöründeki **`00..74`** dosyalarının **tamamını tek seferde seçip** ekleyin (`ID` numaralarının `0..74` sırasıyla eşleştiğini doğrulayın).
 3. `Compile` → `File → TFT file output` ile `display.tft` çıktısını alın.
 4. `display.tft` dosyasını boş **FAT32 microSD** kartın ana dizinine atıp Nextion arka yuvasına takın ve güç verin. `Update Successed` yazısından sonra gücü kesip SD kartı çıkarın.
