@@ -9,6 +9,10 @@
 #else
 #include <ESP_I2S.h>
 #endif
+#ifdef ESP32_A1S_AUDIOKIT
+#include <FS.h>
+#include <SD_MMC.h>
+#endif
 #include <MP3DecoderHelix.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
@@ -31,16 +35,34 @@ uint32_t g_i2sRate = 0;
 SemaphoreHandle_t g_i2sMux = nullptr;
 SemaphoreHandle_t g_stateMux = nullptr;
 SemaphoreHandle_t g_stationMux = nullptr;
+SemaphoreHandle_t g_sdMux = nullptr;
 
 RadioStation g_stations[MAX_RADIO_STATIONS]{};
 uint8_t g_stationCount = 0;
 uint8_t g_targetIdx = 0;
 volatile uint8_t g_volPct = 70;
 
+volatile uint8_t g_sourceMode = static_cast<uint8_t>(AudioSourceMode::RADIO);
 volatile bool g_cmdPlay = false;
+volatile bool g_cmdPlaySd = false;
 volatile bool g_cmdStop = false;
 volatile bool g_stopReq = false;
+volatile bool g_pauseReq = false;
 volatile bool g_playing = false;
+
+constexpr uint16_t MAX_SD_TRACKS = 128;
+struct SdTrackEntry {
+    char path[128];
+    char title[64];
+};
+SdTrackEntry* g_sdTracks = nullptr;
+uint16_t g_sdCount = 0;
+uint16_t g_sdTargetIdx = 0;
+bool g_sdMounted = false;
+bool g_sdPaused = false;
+bool g_sdShuffle = false;
+uint32_t g_sdResumePos = 0;
+uint32_t g_sdElapsedBaseMs = 0;
 
 RadioState g_radio{};
 libhelix::MP3DecoderHelix* g_mp3 = nullptr;
@@ -56,6 +78,7 @@ void ensureMuxes() {
     if (!g_i2sMux) g_i2sMux = xSemaphoreCreateMutex();
     if (!g_stateMux) g_stateMux = xSemaphoreCreateMutex();
     if (!g_stationMux) g_stationMux = xSemaphoreCreateMutex();
+    if (!g_sdMux) g_sdMux = xSemaphoreCreateMutex();
 }
 
 void stopI2S() {
@@ -671,19 +694,389 @@ void streamStation(uint8_t idx) {
     }
 }
 
+#ifdef ESP32_A1S_AUDIOKIT
+void ensureSdTrackTable() {
+    if (g_sdTracks) return;
+    g_sdTracks = static_cast<SdTrackEntry*>(ps_malloc(MAX_SD_TRACKS * sizeof(SdTrackEntry)));
+    if (!g_sdTracks) {
+        g_sdTracks = static_cast<SdTrackEntry*>(malloc(MAX_SD_TRACKS * sizeof(SdTrackEntry)));
+    }
+    if (g_sdTracks) {
+        memset(g_sdTracks, 0, MAX_SD_TRACKS * sizeof(SdTrackEntry));
+    }
+}
+
+bool endsWithMp3Ci(const char* s) {
+    if (!s) return false;
+    const size_t n = strlen(s);
+    if (n < 4) return false;
+    const char* ext = s + n - 4;
+    return (ext[0] == '.' &&
+            (ext[1] == 'm' || ext[1] == 'M') &&
+            (ext[2] == 'p' || ext[2] == 'P') &&
+            ext[3] == '3');
+}
+
+void formatTrackTitle(const char* fullPath, char* outTitle, size_t outLen) {
+    const char* base = strrchr(fullPath, '/');
+    base = base ? (base + 1) : fullPath;
+    strlcpy(outTitle, base, outLen);
+    const size_t n = strlen(outTitle);
+    if (n >= 4 && endsWithMp3Ci(outTitle)) {
+        outTitle[n - 4] = '\0';
+    }
+    if (outTitle[0] == '\0') strlcpy(outTitle, "MP3 Parça", outLen);
+}
+
+void scanSdDirRecursive(fs::FS& fs, const char* dirPath, uint8_t depth) {
+    if (!g_sdTracks || g_sdCount >= MAX_SD_TRACKS || depth > 2) return;
+    File dir = fs.open(dirPath);
+    if (!dir || !dir.isDirectory()) {
+        if (dir) dir.close();
+        return;
+    }
+    for (File f = dir.openNextFile(); f && g_sdCount < MAX_SD_TRACKS; f = dir.openNextFile()) {
+        const char* rawName = f.name();
+        const char* base = rawName ? strrchr(rawName, '/') : nullptr;
+        base = base ? (base + 1) : (rawName ? rawName : "");
+        if (base[0] != '\0' && base[0] != '.' &&
+            strcasecmp(base, "System Volume Information") != 0 &&
+            strcasecmp(base, "$RECYCLE.BIN") != 0) {
+            char childPath[128];
+            if (rawName[0] == '/') {
+                strlcpy(childPath, rawName, sizeof(childPath));
+            } else if (strcmp(dirPath, "/") == 0) {
+                snprintf(childPath, sizeof(childPath), "/%s", base);
+            } else {
+                snprintf(childPath, sizeof(childPath), "%s/%s", dirPath, base);
+            }
+            if (f.isDirectory()) {
+                f.close();
+                scanSdDirRecursive(fs, childPath, static_cast<uint8_t>(depth + 1));
+                continue;
+            } else if (endsWithMp3Ci(base)) {
+                SdTrackEntry& e = g_sdTracks[g_sdCount++];
+                strlcpy(e.path, childPath, sizeof(e.path));
+                formatTrackTitle(childPath, e.title, sizeof(e.title));
+            }
+        }
+        f.close();
+    }
+    dir.close();
+}
+
+void sortSdTracks() {
+    if (!g_sdTracks || g_sdCount < 2) return;
+    for (uint16_t i = 0; i + 1 < g_sdCount; ++i) {
+        for (uint16_t j = i + 1; j < g_sdCount; ++j) {
+            if (strcasecmp(g_sdTracks[j].path, g_sdTracks[i].path) < 0) {
+                SdTrackEntry tmp = g_sdTracks[i];
+                g_sdTracks[i] = g_sdTracks[j];
+                g_sdTracks[j] = tmp;
+            }
+        }
+    }
+}
+
+void syncSdMetaLocked() {
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+        g_radio.sourceMode = g_sourceMode;
+        g_radio.sdMounted = g_sdMounted;
+        g_radio.sdPaused = g_sdPaused;
+        g_radio.sdShuffle = g_sdShuffle;
+        g_radio.sdTrackCount = g_sdCount;
+        g_radio.sdTrackIdx = (g_sdCount > 0) ? (g_sdTargetIdx % g_sdCount) : 0;
+        if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+            if (g_sdCount > 0 && g_sdTracks) {
+                const SdTrackEntry& e = g_sdTracks[g_radio.sdTrackIdx];
+                strlcpy(g_radio.stationName, e.title, sizeof(g_radio.stationName));
+                if (!g_playing && !g_sdPaused) {
+                    strlcpy(g_radio.streamTitle, e.title, sizeof(g_radio.streamTitle));
+                    strlcpy(g_radio.statusMsg, "Hazır • SD MP3", sizeof(g_radio.statusMsg));
+                }
+            } else {
+                strlcpy(g_radio.stationName, g_sdMounted ? "MP3 Yok" : "SD Kart Yok", sizeof(g_radio.stationName));
+                strlcpy(g_radio.streamTitle, g_sdMounted ? "SD karta .mp3 atın" : "SD kart takın (DIP 3=ON)", sizeof(g_radio.streamTitle));
+                strlcpy(g_radio.statusMsg, g_sdMounted ? "SD'de MP3 bulunamadı" : "SD Kart Yok (DIP 3=ON)", sizeof(g_radio.statusMsg));
+            }
+        }
+        g_radio.updatedAtMs = millis();
+        xSemaphoreGive(g_stateMux);
+    }
+}
+
+bool sdMountAndScanInternal() {
+    ensureMuxes();
+    if (g_playing && g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+        g_cmdPlaySd = false;
+        g_pauseReq = false;
+        g_stopReq = true;
+        for (int w = 0; w < 20 && g_playing; ++w) {
+            delay(20);
+        }
+    }
+
+    pinMode(PIN_SD_DET, INPUT);
+    const int det = digitalRead(PIN_SD_DET);
+
+    if (!xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(1500))) {
+        return false;
+    }
+    ensureSdTrackTable();
+    if (g_sdMounted) {
+        SD_MMC.end();
+        g_sdMounted = false;
+    }
+    g_sdCount = 0;
+    g_sdResumePos = 0;
+    g_sdPaused = false;
+    g_sdElapsedBaseMs = 0;
+
+    // 1-bit SD_MMC (CLK=14, CMD=15, D0=2; keeps IO13/KEY2, IO4, IO12 completely free!)
+    bool ok = SD_MMC.begin("/sdcard", true, false, SDMMC_FREQ_DEFAULT);
+    uint8_t cType = ok ? SD_MMC.cardType() : CARD_NONE;
+    if (ok && cType != CARD_NONE) {
+        g_sdMounted = true;
+        scanSdDirRecursive(SD_MMC, "/", 0);
+        sortSdTracks();
+        if (g_sdCount > 0 && g_sdTargetIdx >= g_sdCount) {
+            g_sdTargetIdx = 0;
+        }
+    } else {
+        if (ok) SD_MMC.end();
+        g_sdMounted = false;
+    }
+    Serial.printf("[SD] mount=%s cardType=%u det=%d tracks=%u\n",
+                  g_sdMounted ? "OK" : "NONE",
+                  static_cast<unsigned>(cType),
+                  det,
+                  static_cast<unsigned>(g_sdCount));
+    syncSdMetaLocked();
+    xSemaphoreGive(g_sdMux);
+    return g_sdMounted;
+}
+
+uint32_t computeId3v2Skip(File& f) {
+    if (f.size() <= 10) return 0;
+    uint8_t hdr[10]{};
+    f.seek(0);
+    if (f.read(hdr, 10) != 10) {
+        f.seek(0);
+        return 0;
+    }
+    if (hdr[0] == 'I' && hdr[1] == 'D' && hdr[2] == '3') {
+        const uint32_t tagSz = (static_cast<uint32_t>(hdr[6] & 0x7F) << 21) |
+                               (static_cast<uint32_t>(hdr[7] & 0x7F) << 14) |
+                               (static_cast<uint32_t>(hdr[8] & 0x7F) << 7) |
+                               static_cast<uint32_t>(hdr[9] & 0x7F);
+        uint32_t skip = 10UL + tagSz + ((hdr[5] & 0x10) ? 10UL : 0UL);
+        if (skip < f.size()) return skip;
+    }
+    return 0;
+}
+
+void streamSdTrack(uint16_t idx, uint32_t resumePos) {
+    ensureMuxes();
+    char trackPath[128]{};
+    char trackTitle[64]{};
+    uint16_t count = 0;
+
+    if (!g_sdMounted || g_sdCount == 0) {
+        sdMountAndScanInternal();
+    }
+
+    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(250))) {
+        count = g_sdCount;
+        if (count > 0 && g_sdTracks) {
+            idx %= count;
+            g_sdTargetIdx = idx;
+            strlcpy(trackPath, g_sdTracks[idx].path, sizeof(trackPath));
+            strlcpy(trackTitle, g_sdTracks[idx].title, sizeof(trackTitle));
+        }
+        xSemaphoreGive(g_sdMux);
+    }
+
+    if (count == 0 || trackPath[0] == '\0') {
+        g_sdPaused = false;
+        g_sdResumePos = 0;
+        if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+            g_radio.sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+            g_radio.sdMounted = g_sdMounted;
+            g_radio.sdPaused = false;
+            g_radio.sdTrackCount = 0;
+            g_radio.sdElapsedSec = 0;
+            xSemaphoreGive(g_stateMux);
+        }
+        setStatus(false, false, true, g_sdMounted ? "SD'de MP3 bulunamadı" : "SD Kart Yok (DIP 3=ON)",
+                  g_sdMounted ? "SD karta .mp3 atın" : "SD kart takın");
+        return;
+    }
+
+    if (!xSemaphoreTake(g_i2sMux, pdMS_TO_TICKS(500))) {
+        setStatus(false, false, true, "Ses donanımı meşgul");
+        return;
+    }
+
+    File f = SD_MMC.open(trackPath, FILE_READ);
+    if (!f) {
+        xSemaphoreGive(g_i2sMux);
+        g_sdPaused = false;
+        g_sdResumePos = 0;
+        setStatus(false, false, true, "MP3 dosyası açılamadı", trackTitle);
+        return;
+    }
+
+    const uint32_t fileBytes = static_cast<uint32_t>(f.size());
+    uint32_t startPos = resumePos;
+    if (startPos == 0 || startPos >= fileBytes) {
+        startPos = computeId3v2Skip(f);
+        g_sdElapsedBaseMs = 0;
+    }
+    f.seek(startPos);
+
+    if (!g_mp3) {
+        g_mp3 = new libhelix::MP3DecoderHelix(onMp3Pcm);
+    }
+    if (!g_mp3 || !g_mp3->begin()) {
+        f.close();
+        xSemaphoreGive(g_i2sMux);
+        setStatus(false, false, true, "MP3 çözücü başlatılamadı");
+        return;
+    }
+
+    g_playing = true;
+    g_sdPaused = false;
+    g_pauseReq = false;
+    g_stopReq = false;
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+        g_radio.sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+        g_radio.sdMounted = true;
+        g_radio.sdPaused = false;
+        g_radio.sdShuffle = g_sdShuffle;
+        g_radio.sdTrackIdx = idx;
+        g_radio.sdTrackCount = count;
+        g_radio.sdPosBytes = startPos;
+        g_radio.sdFileBytes = fileBytes;
+        g_radio.sdElapsedSec = g_sdElapsedBaseMs / 1000UL;
+        strlcpy(g_radio.stationName, trackTitle, sizeof(g_radio.stationName));
+        strlcpy(g_radio.streamTitle, trackTitle, sizeof(g_radio.streamTitle));
+        xSemaphoreGive(g_stateMux);
+    }
+    setStatus(true, false, false, "SD MP3 • Çalıyor", trackTitle);
+
+    constexpr size_t SD_RX_BUF = 1024;
+    uint8_t rxBuf[SD_RX_BUF];
+    bool reachedEof = false;
+    const uint32_t playSegStartMs = millis();
+    uint32_t lastProgMs = playSegStartMs;
+
+    while (!g_stopReq && !g_pauseReq) {
+        const int got = f.read(rxBuf, SD_RX_BUF);
+        if (got <= 0) {
+            reachedEof = true;
+            break;
+        }
+        g_mp3->write(rxBuf, static_cast<size_t>(got));
+
+        const uint32_t now = millis();
+        if ((now - lastProgMs) >= 500UL) {
+            lastProgMs = now;
+            const uint32_t elapsed = (g_sdElapsedBaseMs + (now - playSegStartMs)) / 1000UL;
+            if (xSemaphoreTake(g_stateMux, 0)) {
+                g_radio.sdPosBytes = static_cast<uint32_t>(f.position());
+                g_radio.sdFileBytes = fileBytes;
+                g_radio.sdElapsedSec = elapsed;
+                xSemaphoreGive(g_stateMux);
+            }
+        }
+        taskYIELD();
+    }
+
+    const uint32_t savedPos = static_cast<uint32_t>(f.position());
+    const uint32_t segPlayedMs = millis() - playSegStartMs;
+    f.close();
+    g_mp3->end();
+    stopI2S();
+    g_playing = false;
+    xSemaphoreGive(g_i2sMux);
+
+    if (g_pauseReq && !g_stopReq) {
+        g_pauseReq = false;
+        g_sdResumePos = savedPos;
+        g_sdPaused = true;
+        g_sdElapsedBaseMs += segPlayedMs;
+        if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+            g_radio.sdPaused = true;
+            g_radio.sdPosBytes = savedPos;
+            g_radio.sdElapsedSec = g_sdElapsedBaseMs / 1000UL;
+            xSemaphoreGive(g_stateMux);
+        }
+        setStatus(false, false, false, "Duraklatıldı (SD)", trackTitle);
+    } else if (reachedEof && !g_stopReq) {
+        g_sdResumePos = 0;
+        g_sdPaused = false;
+        g_sdElapsedBaseMs = 0;
+        uint16_t nextIdx = (idx + 1U) % count;
+        if (g_sdShuffle && count > 1) {
+            uint16_t rnd = static_cast<uint16_t>(esp_random() % count);
+            if (rnd == idx) rnd = (idx + 1U) % count;
+            nextIdx = rnd;
+        }
+        g_sdTargetIdx = nextIdx;
+        g_cmdPlaySd = true;
+    } else {
+        g_pauseReq = false;
+        g_sdResumePos = 0;
+        g_sdPaused = false;
+        g_sdElapsedBaseMs = 0;
+        if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+            g_radio.sdPaused = false;
+            g_radio.sdPosBytes = 0;
+            g_radio.sdElapsedSec = 0;
+            xSemaphoreGive(g_stateMux);
+        }
+        setStatus(false, false, false, "Duraklatıldı");
+    }
+}
+#endif
+
 void radioTask(void* param) {
     (void)param;
     for (;;) {
         if (g_cmdStop) {
             g_cmdStop = false;
             g_stopReq = false;
-            setStatus(false, false, false, "Duraklatıldı");
+            g_pauseReq = false;
+            if (!g_cmdPlay && !g_cmdPlaySd) {
+#ifdef ESP32_A1S_AUDIOKIT
+                if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+                    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+                        syncSdMetaLocked();
+                        xSemaphoreGive(g_sdMux);
+                    }
+                } else
+#endif
+                {
+                    setStatus(false, false, false, "Duraklatıldı");
+                }
+            }
         }
         if (g_cmdPlay) {
             g_cmdPlay = false;
+            g_cmdPlaySd = false;
             g_stopReq = false;
+            g_pauseReq = false;
             streamStation(g_targetIdx);
         }
+#ifdef ESP32_A1S_AUDIOKIT
+        if (g_cmdPlaySd) {
+            g_cmdPlaySd = false;
+            g_cmdPlay = false;
+            g_stopReq = false;
+            g_pauseReq = false;
+            streamSdTrack(g_sdTargetIdx, g_sdResumePos);
+        }
+#endif
         vTaskDelay(pdMS_TO_TICKS(60));
     }
 }
@@ -703,6 +1096,9 @@ void radioInit(const DeviceConfig& cfg) {
     g_volPct = (cfg.volume > 100) ? 100 : cfg.volume;
     g_targetIdx = cfg.radioActiveIdx;
     radioUpdateStations(cfg);
+#ifdef ESP32_A1S_AUDIOKIT
+    sdMountAndScanInternal();
+#endif
     setStatus(false, false, false, "Hazır • Çal'a dokunun", "");
 }
 
@@ -721,13 +1117,15 @@ void radioUpdateStations(const DeviceConfig& cfg) {
     if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
         g_radio.stationCount = g_stationCount;
         g_radio.volume = g_volPct;
-        if (g_stationCount > 0) {
-            const uint8_t idx = g_targetIdx % g_stationCount;
-            g_radio.stationIdx = idx;
-            strlcpy(g_radio.stationName, g_stations[idx].name, sizeof(g_radio.stationName));
-        } else {
-            g_radio.stationIdx = 0;
-            strlcpy(g_radio.stationName, "Kanal Yok", sizeof(g_radio.stationName));
+        if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::RADIO)) {
+            if (g_stationCount > 0) {
+                const uint8_t idx = g_targetIdx % g_stationCount;
+                g_radio.stationIdx = idx;
+                strlcpy(g_radio.stationName, g_stations[idx].name, sizeof(g_radio.stationName));
+            } else {
+                g_radio.stationIdx = 0;
+                strlcpy(g_radio.stationName, "Kanal Yok", sizeof(g_radio.stationName));
+            }
         }
         g_radio.updatedAtMs = millis();
         xSemaphoreGive(g_stateMux);
@@ -740,9 +1138,24 @@ void radioStartTask() {
 
 void radioPlay(uint8_t idx) {
     ensureMuxes();
+    g_sourceMode = static_cast<uint8_t>(AudioSourceMode::RADIO);
+    g_cmdPlaySd = false;
+    g_pauseReq = false;
+    g_sdPaused = false;
+    g_sdResumePos = 0;
     if (xSemaphoreTake(g_stationMux, pdMS_TO_TICKS(50))) {
         if (g_stationCount > 0) g_targetIdx = idx % g_stationCount;
         xSemaphoreGive(g_stationMux);
+    }
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(30))) {
+        g_radio.sourceMode = g_sourceMode;
+        g_radio.sdPaused = false;
+        if (g_stationCount > 0) {
+            g_radio.stationIdx = g_targetIdx;
+            strlcpy(g_radio.stationName, g_stations[g_targetIdx].name, sizeof(g_radio.stationName));
+        }
+        g_radio.updatedAtMs = millis();
+        xSemaphoreGive(g_stateMux);
     }
     g_stopReq = true;
     g_cmdPlay = true;
@@ -750,8 +1163,19 @@ void radioPlay(uint8_t idx) {
 
 void radioStop() {
     g_cmdPlay = false;
+    g_cmdPlaySd = false;
+    g_pauseReq = false;
+    g_sdPaused = false;
+    g_sdResumePos = 0;
+    g_sdElapsedBaseMs = 0;
     g_stopReq = true;
     g_cmdStop = true;
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(25))) {
+        g_radio.sdPaused = false;
+        g_radio.sdPosBytes = 0;
+        g_radio.sdElapsedSec = 0;
+        xSemaphoreGive(g_stateMux);
+    }
 }
 
 void radioToggle() {
@@ -799,6 +1223,231 @@ bool radioCopyState(RadioState& out) {
         return true;
     }
     return false;
+}
+
+bool sdRescan() {
+#ifdef ESP32_A1S_AUDIOKIT
+    return sdMountAndScanInternal();
+#else
+    return false;
+#endif
+}
+
+void sdPlay(uint16_t idx) {
+#ifdef ESP32_A1S_AUDIOKIT
+    ensureMuxes();
+    g_sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+    g_cmdPlay = false;
+    g_pauseReq = false;
+    g_sdPaused = false;
+    g_sdResumePos = 0;
+    g_sdElapsedBaseMs = 0;
+    if (!g_sdMounted || g_sdCount == 0) {
+        sdMountAndScanInternal();
+    }
+    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(100))) {
+        if (g_sdCount > 0) g_sdTargetIdx = idx % g_sdCount;
+        xSemaphoreGive(g_sdMux);
+    }
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(30))) {
+        g_radio.sourceMode = g_sourceMode;
+        g_radio.sdTrackIdx = g_sdTargetIdx;
+        g_radio.sdPaused = false;
+        if (g_sdCount > 0 && g_sdTracks) {
+            strlcpy(g_radio.stationName, g_sdTracks[g_sdTargetIdx].title, sizeof(g_radio.stationName));
+        }
+        g_radio.updatedAtMs = millis();
+        xSemaphoreGive(g_stateMux);
+    }
+    g_stopReq = true;
+    g_cmdPlaySd = true;
+#else
+    (void)idx;
+#endif
+}
+
+void sdTogglePause() {
+#ifdef ESP32_A1S_AUDIOKIT
+    ensureMuxes();
+    g_sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+    if (g_playing) {
+        g_pauseReq = true;
+        return;
+    }
+    if (!g_sdMounted || g_sdCount == 0) {
+        sdMountAndScanInternal();
+        if (g_sdCount == 0) return;
+    }
+    if (g_sdPaused && g_sdResumePos > 0) {
+        g_sdPaused = false;
+        g_stopReq = false;
+        g_cmdPlay = false;
+        g_cmdPlaySd = true;
+        return;
+    }
+    sdPlay(g_sdTargetIdx);
+#endif
+}
+
+void sdNext() {
+#ifdef ESP32_A1S_AUDIOKIT
+    ensureMuxes();
+    if (!g_sdMounted || g_sdCount == 0) {
+        sdMountAndScanInternal();
+        if (g_sdCount == 0) {
+            g_sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+            if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+                syncSdMetaLocked();
+                xSemaphoreGive(g_sdMux);
+            }
+            return;
+        }
+    }
+    uint16_t next = 0;
+    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+        if (g_sdCount > 0) {
+            if (g_sdShuffle && g_sdCount > 1) {
+                next = static_cast<uint16_t>(esp_random() % g_sdCount);
+                if (next == g_sdTargetIdx) next = (g_sdTargetIdx + 1U) % g_sdCount;
+            } else {
+                next = (g_sdTargetIdx + 1U) % g_sdCount;
+            }
+        }
+        xSemaphoreGive(g_sdMux);
+    }
+    sdPlay(next);
+#endif
+}
+
+void sdPrev() {
+#ifdef ESP32_A1S_AUDIOKIT
+    ensureMuxes();
+    if (!g_sdMounted || g_sdCount == 0) {
+        sdMountAndScanInternal();
+        if (g_sdCount == 0) {
+            g_sourceMode = static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+            if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+                syncSdMetaLocked();
+                xSemaphoreGive(g_sdMux);
+            }
+            return;
+        }
+    }
+    uint16_t prev = 0;
+    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+        if (g_sdCount > 0) {
+            prev = (g_sdTargetIdx + g_sdCount - 1U) % g_sdCount;
+        }
+        xSemaphoreGive(g_sdMux);
+    }
+    sdPlay(prev);
+#endif
+}
+
+void sdSetShuffle(bool en) {
+    g_sdShuffle = en;
+    ensureMuxes();
+    if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(25))) {
+        g_radio.sdShuffle = en;
+        g_radio.updatedAtMs = millis();
+        xSemaphoreGive(g_stateMux);
+    }
+}
+
+uint16_t sdGetTrackCount() {
+    return g_sdCount;
+}
+
+bool sdGetTrackName(uint16_t idx, char* out, size_t outLen) {
+    if (!out || outLen == 0) return false;
+    out[0] = '\0';
+#ifdef ESP32_A1S_AUDIOKIT
+    ensureMuxes();
+    bool ok = false;
+    if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+        if (g_sdTracks && idx < g_sdCount) {
+            strlcpy(out, g_sdTracks[idx].title, outLen);
+            ok = true;
+        }
+        xSemaphoreGive(g_sdMux);
+    }
+    return ok;
+#else
+    (void)idx;
+    return false;
+#endif
+}
+
+uint8_t audioGetSourceMode() {
+    return g_sourceMode;
+}
+
+void audioSetSourceMode(uint8_t mode) {
+    const uint8_t nextMode = (mode == static_cast<uint8_t>(AudioSourceMode::SD_MP3))
+                                 ? static_cast<uint8_t>(AudioSourceMode::SD_MP3)
+                                 : static_cast<uint8_t>(AudioSourceMode::RADIO);
+    if (g_sourceMode == nextMode) return;
+    if (g_playing || g_radio.connecting) {
+        radioStop();
+    } else {
+        g_cmdPlay = false;
+        g_cmdPlaySd = false;
+        g_pauseReq = false;
+        g_sdPaused = false;
+        g_sdResumePos = 0;
+        g_sdElapsedBaseMs = 0;
+    }
+    g_sourceMode = nextMode;
+    ensureMuxes();
+    if (nextMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+#ifdef ESP32_A1S_AUDIOKIT
+        if (!g_sdMounted) sdMountAndScanInternal();
+        else if (xSemaphoreTake(g_sdMux, pdMS_TO_TICKS(50))) {
+            syncSdMetaLocked();
+            xSemaphoreGive(g_sdMux);
+        }
+#endif
+    } else {
+        if (xSemaphoreTake(g_stateMux, pdMS_TO_TICKS(50))) {
+            g_radio.sourceMode = nextMode;
+            g_radio.sdPaused = false;
+            g_radio.streamTitle[0] = '\0';
+            if (g_stationCount > 0) {
+                const uint8_t idx = g_targetIdx % g_stationCount;
+                g_radio.stationIdx = idx;
+                strlcpy(g_radio.stationName, g_stations[idx].name, sizeof(g_radio.stationName));
+            } else {
+                strlcpy(g_radio.stationName, "Kanal Yok", sizeof(g_radio.stationName));
+            }
+            strlcpy(g_radio.statusMsg, "Hazır • Çal'a dokunun", sizeof(g_radio.statusMsg));
+            g_radio.updatedAtMs = millis();
+            xSemaphoreGive(g_stateMux);
+        }
+    }
+}
+
+void audioTogglePlayPause() {
+    if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+        sdTogglePause();
+    } else {
+        radioToggle();
+    }
+}
+
+void audioNextItem() {
+    if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+        sdNext();
+    } else {
+        radioNext();
+    }
+}
+
+void audioPrevItem() {
+    if (g_sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) {
+        sdPrev();
+    } else {
+        radioPrev();
+    }
 }
 
 #ifndef CYD_2432S028R

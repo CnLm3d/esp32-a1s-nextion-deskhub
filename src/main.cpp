@@ -72,6 +72,7 @@ uint8_t g_alarmLastRampVol = 0;
 int g_lastHourlyKey = -1;
 bool g_hourlyResumeRadio = false;
 uint8_t g_hourlyRadioIdx = 0;
+uint8_t g_hourlyResumeSource = 0;
 uint32_t g_lastSeenAiJobMs = 0;
 uint32_t g_volSaveAtMs = 0;
 bool g_volSavePending = false;
@@ -88,6 +89,7 @@ bool g_globalPttActive = false;
 PageId g_globalPttReturnPage = PageId::CLOCK;
 bool g_globalPttResumeRadio = false;
 uint8_t g_globalPttRadioIdx = 0;
+uint8_t g_globalPttResumeSource = 0;
 bool g_globalPttActionChangedPage = false;
 bool g_globalPttActionChangedRadio = false;
 uint32_t g_globalPttReturnAtMs = 0;
@@ -294,6 +296,15 @@ void adjustVolumeBySteps(int8_t steps, uint32_t now) {
     }
 }
 
+void showQuickBanner(const char* txt, uint16_t col, uint32_t now) {
+    if (g_page == PageId::MUSIC) {
+        g_dirty = true;
+    } else if (g_ringingIdx < 0 && !g_updatePromptOpen && g_page != PageId::NIGHT) {
+        uiNxDrawStatusBanner(txt, col);
+        g_volBannerClearAtMs = now + 2000UL;
+    }
+}
+
 void triggerMorningBriefing(bool switchToAiPage) {
     struct tm ti{};
     const bool hasTime = getLocalTime(&ti, 2);
@@ -445,6 +456,7 @@ void checkAlarmsAndNight(uint32_t now) {
             g_ringingIdx < 0 && aiGetStatus() == AiStatus::IDLE) {
             g_hourlyResumeRadio = radioIsPlaying();
             g_hourlyRadioIdx = g_cfg.radioActiveIdx;
+            g_hourlyResumeSource = audioGetSourceMode();
             aiTriggerHourly(static_cast<uint8_t>(ti.tm_hour), static_cast<uint8_t>(ti.tm_min));
         }
     }
@@ -760,24 +772,39 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
             stepNews(1, now);
         }
     } else if (g_page == PageId::MUSIC) {
-        if (ev.y >= 32 && ev.y <= 68 && g_cfg.radioStationCount > 0) {
-            if (ev.x < 60) {
-                g_radioSelIdx = (g_radioSelIdx + g_cfg.radioStationCount - 1) % g_cfg.radioStationCount;
-                g_cfg.radioActiveIdx = g_radioSelIdx;
-                saveRadioStations(g_cfg);
-                if (radioIsPlaying()) radioPlay(g_radioSelIdx);
+        const bool isSd = (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+        if (ev.y >= 32 && ev.y <= 68) {
+            if (isSd) {
+                if (ev.x < 60) {
+                    sdPrev();
+                } else if (ev.x > 420) {
+                    sdNext();
+                } else if (!g_radio.sdMounted || g_radio.sdTrackCount == 0) {
+                    sdRescan();
+                } else {
+                    sdTogglePause();
+                }
+                radioCopyState(g_radio);
                 g_dirty = true;
-            } else if (ev.x > 420) {
-                g_radioSelIdx = (g_radioSelIdx + 1) % g_cfg.radioStationCount;
-                g_cfg.radioActiveIdx = g_radioSelIdx;
-                saveRadioStations(g_cfg);
-                if (radioIsPlaying()) radioPlay(g_radioSelIdx);
-                g_dirty = true;
-            } else {
-                g_cfg.radioActiveIdx = g_radioSelIdx;
-                saveRadioStations(g_cfg);
-                radioPlay(g_radioSelIdx);
-                g_dirty = true;
+            } else if (g_cfg.radioStationCount > 0) {
+                if (ev.x < 60) {
+                    g_radioSelIdx = (g_radioSelIdx + g_cfg.radioStationCount - 1) % g_cfg.radioStationCount;
+                    g_cfg.radioActiveIdx = g_radioSelIdx;
+                    saveRadioStations(g_cfg);
+                    if (radioIsPlaying()) radioPlay(g_radioSelIdx);
+                    g_dirty = true;
+                } else if (ev.x > 420) {
+                    g_radioSelIdx = (g_radioSelIdx + 1) % g_cfg.radioStationCount;
+                    g_cfg.radioActiveIdx = g_radioSelIdx;
+                    saveRadioStations(g_cfg);
+                    if (radioIsPlaying()) radioPlay(g_radioSelIdx);
+                    g_dirty = true;
+                } else {
+                    g_cfg.radioActiveIdx = g_radioSelIdx;
+                    saveRadioStations(g_cfg);
+                    radioPlay(g_radioSelIdx);
+                    g_dirty = true;
+                }
             }
         } else if (ev.y >= 150 && ev.y <= 186) {
             if (ev.x < 56) adjustVolumeBySteps(-1, now);
@@ -792,22 +819,39 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
                 g_volSaveAtMs = now + 1500UL;
             }
         } else if (ev.y >= 188) {
-            if (ev.x <= 264) {
-                if (radioIsPlaying()) radioStop();
-                else if (g_cfg.radioStationCount > 0) {
+            if (ev.x <= 152) {
+                audioSetSourceMode(isSd ? static_cast<uint8_t>(AudioSourceMode::RADIO)
+                                        : static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+                radioCopyState(g_radio);
+                g_dirty = true;
+            } else if (ev.x <= 332) {
+                if (!isSd && !radioIsPlaying() && g_cfg.radioStationCount > 0) {
                     g_cfg.radioActiveIdx = g_radioSelIdx;
                     saveRadioStations(g_cfg);
                     radioPlay(g_radioSelIdx);
+                } else {
+                    audioTogglePlayPause();
                 }
+                radioCopyState(g_radio);
                 g_dirty = true;
             } else {
-                g_cfg.ledEnabled = true;
-                g_cfg.ledMode = (g_cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU))
-                                    ? static_cast<uint8_t>(LedMode::AUTO)
-                                    : static_cast<uint8_t>(LedMode::RADIO_VU);
-                saveConfig(g_cfg);
-                ledUpdateConfig(g_cfg);
-                g_dirty = true;
+                if (isSd) {
+                    if (!g_radio.sdMounted || g_radio.sdTrackCount == 0) {
+                        sdRescan();
+                    } else {
+                        sdSetShuffle(!g_radio.sdShuffle);
+                    }
+                    radioCopyState(g_radio);
+                    g_dirty = true;
+                } else {
+                    g_cfg.ledEnabled = true;
+                    g_cfg.ledMode = (g_cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU))
+                                        ? static_cast<uint8_t>(LedMode::AUTO)
+                                        : static_cast<uint8_t>(LedMode::RADIO_VU);
+                    saveConfig(g_cfg);
+                    ledUpdateConfig(g_cfg);
+                    g_dirty = true;
+                }
             }
         }
     } else if (g_page == PageId::AI_CHAT) {
@@ -932,6 +976,7 @@ void handleWebAction(const WebAction& act) {
             getLocalTime(&ti, 2);
             g_hourlyResumeRadio = radioIsPlaying();
             g_hourlyRadioIdx = g_cfg.radioActiveIdx;
+            g_hourlyResumeSource = audioGetSourceMode();
             aiTriggerHourly(static_cast<uint8_t>(ti.tm_hour), static_cast<uint8_t>(ti.tm_min));
         }
     } else if (act.type == WebActionType::STOP_ALARM) {
@@ -1145,11 +1190,61 @@ void loop() {
 
     handleNextionTouch(nxTouchPoll(), now);
 
-    // Physical buttons (KEY1 PTT, KEY5 VOL-, KEY6 VOL+)
+    // Physical buttons (KEY1 PTT, KEY2 Play/Night, KEY5 VOL-/Prev, KEY6 VOL+/Next)
     {
         const ExtButtonEvents eb = extButtonsPoll(now);
         if (eb.volSteps != 0) {
             adjustVolumeBySteps(eb.volSteps, now);
+        }
+        if (eb.playLongPress && g_ringingIdx < 0 && !g_updatePromptOpen) {
+            if (g_page == PageId::NIGHT) {
+                g_nightWakeUntilMs = now + 120000UL;
+                enterPage(PageId::CLOCK);
+            } else {
+                enterPage(PageId::NIGHT);
+            }
+        } else if (eb.playShortClick) {
+            if (g_ringingIdx >= 0) {
+                stopRingingAlarm(false, now);
+            } else if (!g_updatePromptOpen) {
+                const bool wasPlaying = radioIsPlaying();
+                const bool isSd = (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+                audioTogglePlayPause();
+                radioCopyState(g_radio);
+                char msg[48];
+                if (wasPlaying) {
+                    strlcpy(msg, "Duraklatıldı", sizeof(msg));
+                } else if (isSd) {
+                    if (g_radio.sdTrackCount == 0) {
+                        strlcpy(msg, g_radio.sdMounted ? "SD'de MP3 yok" : "SD Kart Yok", sizeof(msg));
+                    } else {
+                        snprintf(msg, sizeof(msg), "SD: %s", g_radio.stationName);
+                    }
+                } else {
+                    snprintf(msg, sizeof(msg), "Radyo: %s", g_radio.stationName);
+                }
+                showQuickBanner(msg, isSd ? uiPalette().cyan : uiPalette().radio, now);
+            }
+        }
+        if ((eb.prevTrackClick || eb.nextTrackClick) && g_ringingIdx < 0 && !g_updatePromptOpen) {
+            const bool isSd = (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+            if (eb.prevTrackClick) audioPrevItem();
+            else audioNextItem();
+            if (!isSd && g_cfg.radioStationCount > 0) {
+                const int dir = eb.nextTrackClick ? 1 : -1;
+                g_cfg.radioActiveIdx = static_cast<uint8_t>((static_cast<int>(g_cfg.radioActiveIdx) + dir + g_cfg.radioStationCount) % g_cfg.radioStationCount);
+                g_radioSelIdx = g_cfg.radioActiveIdx;
+                saveRadioStations(g_cfg);
+            }
+            radioCopyState(g_radio);
+            char msg[48];
+            if (isSd) {
+                if (g_radio.sdTrackCount == 0) strlcpy(msg, g_radio.sdMounted ? "SD'de MP3 yok" : "SD Kart Yok", sizeof(msg));
+                else snprintf(msg, sizeof(msg), "%u/%u %s", static_cast<unsigned>(g_radio.sdTrackIdx + 1), static_cast<unsigned>(g_radio.sdTrackCount), g_radio.stationName);
+            } else {
+                snprintf(msg, sizeof(msg), "Radyo: %s", g_radio.stationName);
+            }
+            showQuickBanner(msg, isSd ? uiPalette().cyan : uiPalette().radio, now);
         }
         if (eb.pttPressedEdge && g_ringingIdx < 0 && !g_updatePromptOpen) {
             if (g_extPttRecording || g_touchPttRecording || aiGetStatus() == AiStatus::RECORDING) {
@@ -1170,6 +1265,7 @@ void loop() {
                         g_globalPttReturnPage = g_page;
                         g_globalPttResumeRadio = radioIsPlaying();
                         g_globalPttRadioIdx = g_cfg.radioActiveIdx;
+                        g_globalPttResumeSource = audioGetSourceMode();
                         g_globalPttActionChangedPage = false;
                         g_globalPttActionChangedRadio = false;
                         g_globalPttReturnAtMs = 0;
@@ -1235,7 +1331,10 @@ void loop() {
             }
             if (doneKind == AiJobKind::HOURLY && g_hourlyResumeRadio) {
                 g_hourlyResumeRadio = false;
-                if (g_ringingIdx < 0) radioPlay(g_hourlyRadioIdx);
+                if (g_ringingIdx < 0) {
+                    if (g_hourlyResumeSource == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) sdTogglePause();
+                    else radioPlay(g_hourlyRadioIdx);
+                }
             }
         }
         if (g_globalPttReturnAtMs != 0 && now >= g_globalPttReturnAtMs &&
@@ -1245,9 +1344,13 @@ void loop() {
             const bool resumeRad = !g_globalPttActionChangedRadio && g_globalPttResumeRadio;
             const PageId targetPg = g_globalPttReturnPage;
             const uint8_t targetSt = g_globalPttRadioIdx;
+            const uint8_t targetSrc = g_globalPttResumeSource;
             g_globalPttActive = false;
             if (retPage && g_page == PageId::AI_CHAT) enterPage(targetPg);
-            if (resumeRad && g_ringingIdx < 0) radioPlay(targetSt);
+            if (resumeRad && g_ringingIdx < 0) {
+                if (targetSrc == static_cast<uint8_t>(AudioSourceMode::SD_MP3)) sdTogglePause();
+                else radioPlay(targetSt);
+            }
         }
     }
 

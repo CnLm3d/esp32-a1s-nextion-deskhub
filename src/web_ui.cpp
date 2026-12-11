@@ -162,7 +162,11 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>İnternet Radyosu (PCM5102A) <span id="radCntBadge" style="color:var(--ok);font-size:12px;">0/16</span></h2>
+      <h2>Müzik: Radyo &amp; SD MP3 (ES8388) <span id="radCntBadge" style="color:var(--ok);font-size:12px;">0/16</span></h2>
+      <div class="row" style="margin-bottom:8px;">
+        <button class="btn" id="btnModeRad" onclick="radAct('mode&m=0')">İnternet Radyosu</button>
+        <button class="btn" id="btnModeSd" onclick="radAct('mode&m=1')">SD Kart MP3</button>
+      </div>
       <div style="background:var(--in);border:1px solid var(--bd);border-radius:10px;padding:10px;">
         <div id="radLive" style="font-size:13px;font-weight:700;color:var(--ok);">Hazır</div>
         <div id="radSub" style="font-size:11px;color:var(--mu);margin-top:2px;">--</div>
@@ -175,16 +179,26 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         </div>
       </div>
 
-      <div class="rlist" id="radList"></div>
-
-      <label>+ Yeni MP3 Kanal Ekle (Ad &amp; Doğrudan HTTP/HTTPS MP3 URL)</label>
-      <div class="row">
-        <input id="radName" maxlength="27" placeholder="Kanal Adı (ör. Rock FM)" style="max-width:140px;">
-        <input id="radUrl" maxlength="127" placeholder="http://yayin.com/stream.mp3">
+      <div id="radPanel">
+        <div class="rlist" id="radList"></div>
+        <label>+ Yeni MP3 Kanal Ekle (Ad &amp; Doğrudan HTTP/HTTPS MP3 URL)</label>
+        <div class="row">
+          <input id="radName" maxlength="27" placeholder="Kanal Adı (ör. Rock FM)" style="max-width:140px;">
+          <input id="radUrl" maxlength="127" placeholder="http://yayin.com/stream.mp3">
+        </div>
+        <div class="row">
+          <button class="btn ok" onclick="addRad()">+ Listeye Ekle</button>
+          <button class="btn amb" onclick="radAct('reset')">Varsayılan 8 Kanal</button>
+        </div>
       </div>
-      <div class="row">
-        <button class="btn ok" onclick="addRad()">+ Listeye Ekle</button>
-        <button class="btn amb" onclick="radAct('reset')">Varsayılan 8 Kanal</button>
+
+      <div id="sdBox" style="display:none;margin-top:10px;">
+        <div class="row" style="align-items:center;margin-bottom:6px;">
+          <span id="sdBadge" style="font-size:12px;color:var(--amb);font-weight:700;">SD Kart --</span>
+          <button class="sbtn" id="sdShufBtn" onclick="radAct('sd_shuffle')">Karışık: KAP</button>
+          <button class="sbtn ok" onclick="loadSdTracks(true)">SD Tara</button>
+        </div>
+        <div class="rlist" id="sdList"></div>
       </div>
     </div>
 
@@ -284,13 +298,16 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <button class="btn amb" onclick="testHourly()" style="margin-top:6px;">Saat Başı Anonsu Şimdi Test Et</button>
       </div>
       <div id="btnBox" style="display:none;margin-top:12px;">
-        <h2>Fiziksel Buton Pinleri (ESP32-A1S KEY1/5/6 → GND)</h2>
+        <h2>Fiziksel Buton Pinleri (ESP32-A1S KEY1/2/5/6 → GND)</h2>
         <div class="row">
-          <div><label>Ses Artır (VOL+)</label><select id="btnVU" onchange="checkBtnPins()"></select></div>
-          <div><label>Ses Azalt (VOL-)</label><select id="btnVD" onchange="checkBtnPins()"></select></div>
-          <div><label>Global AI Bas-Konuş</label><select id="btnPtt" onchange="checkBtnPins()"></select></div>
+          <div><label>Ses+ / Sonraki (KEY6)</label><select id="btnVU" onchange="checkBtnPins()"></select></div>
+          <div><label>Ses- / Önceki (KEY5)</label><select id="btnVD" onchange="checkBtnPins()"></select></div>
         </div>
-        <div id="btnWarn" style="font-size:11px;color:var(--amb);margin-top:4px;">Butonları seçilen pin ile GND arasına bağlayın (dahili pull-up açık).</div>
+        <div class="row">
+          <div><label>AI Bas-Konuş (KEY1)</label><select id="btnPtt" onchange="checkBtnPins()"></select></div>
+          <div><label>Çal/Dur &amp; Gece (KEY2)</label><select id="btnPlay" onchange="checkBtnPins()"></select></div>
+        </div>
+        <div id="btnWarn" style="font-size:11px;color:var(--amb);margin-top:4px;">KEY5/KEY6 tek tık ses, çift tık parça/kanal • KEY2 kısa çal/dur, uzun Gece Modu (DIP 1=ON, DIP 3=ON).</div>
         <button class="btn ok" onclick="saveButtons()" style="margin-top:6px;">Buton Pinlerini Kaydet</button>
       </div>
       <div id="ldrBox">
@@ -413,16 +430,69 @@ let state=null;
 
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';setTimeout(()=>t.style.display='none',2200);}
 
+let sdTracksCache=[];
+let sdTracksLoaded=false;
+
+async function loadSdTracks(rescan){
+  if(rescan){await fetch('/api/radio?act=sd_rescan',{method:'POST'});}
+  try{
+    const res=await fetch('/api/sd/tracks');
+    sdTracksCache=await res.json();
+    sdTracksLoaded=true;
+    if(state) renderRadio(state);
+    if(rescan){setTimeout(()=>loadState(false),150);}
+  }catch(e){}
+}
+
 function renderRadio(s){
   const r=s.radio;
-  document.getElementById('radCntBadge').textContent=r.stations.length+'/16';
+  const isSd=(r.mode===1);
+  document.getElementById('btnModeRad').className='btn'+(!isSd?' ok':'');
+  document.getElementById('btnModeSd').className='btn'+(isSd?' ok':'');
+  document.getElementById('radPanel').style.display=isSd?'none':'block';
+  document.getElementById('sdBox').style.display=isSd?'block':'none';
+  document.getElementById('radCntBadge').textContent=isSd?((r.sdCnt||0)+' MP3'):(r.stations.length+'/16');
   document.getElementById('radLive').textContent=(r.playing?'ÇALIYOR: ':(r.conn?'BAĞLANIYOR: ':''))+(r.name||'Hazır');
-  document.getElementById('radSub').textContent=r.title||r.status||'--';
+  let sub=r.title||r.status||'--';
+  if(isSd&&(r.playing||r.sdPaused)){
+    const mm=String(Math.floor((r.sdSec||0)/60)).padStart(2,'0');
+    const ss=String((r.sdSec||0)%60).padStart(2,'0');
+    sub=(r.playing?'SD MP3':'Duraklatıldı')+' • '+mm+':'+ss;
+  }
+  document.getElementById('radSub').textContent=sub;
   const pb=document.getElementById('radPlayBtn');
-  pb.textContent=(r.playing||r.conn)?'Durdur':'Çal';
+  pb.textContent=(r.playing||r.conn)?(isSd?'Duraklat':'Durdur'):(isSd&&r.sdPaused?'Devam':'Çal');
   pb.className='sbtn'+(r.playing||r.conn?' err':' ok');
   document.getElementById('radVol').value=r.vol;
   document.getElementById('radVolLbl').textContent='%'+r.vol;
+
+  if(isSd){
+    document.getElementById('sdBadge').textContent=r.sdMounted?((r.sdCnt||0)+' MP3 Bulundu'):'SD Kart Yok (DIP 3=ON)';
+    const sb=document.getElementById('sdShufBtn');
+    sb.textContent=r.sdShuffle?'Karışık: AÇIK':'Karışık: KAP';
+    sb.className='sbtn'+(r.sdShuffle?' ok':'');
+    if(!sdTracksLoaded&&r.sdCnt>0){loadSdTracks(false);return;}
+    const sl=document.getElementById('sdList'); sl.innerHTML='';
+    if(!sdTracksCache.length){
+      sl.innerHTML='<div style="font-size:12px;color:var(--mu);padding:8px;">'+(r.sdMounted?'Kök dizinde .mp3 bulunamadı.':'MikroSD takın (DIP 1=ON, DIP 3=ON) ve SD Tara basın.')+'</div>';
+      return;
+    }
+    sdTracksCache.forEach((tr)=>{
+      const div=document.createElement('div');
+      div.className='rrow'+(r.sdIdx===tr.i?' on':'');
+      const info=document.createElement('div'); info.className='rinfo';
+      const nm=document.createElement('div'); nm.className='rname'; nm.textContent=(tr.i+1)+'. '+tr.n;
+      info.appendChild(nm);
+      const bPlay=document.createElement('button');
+      bPlay.className='sbtn'+(r.sdIdx===tr.i&&r.playing?' ok':'');
+      bPlay.textContent=(r.sdIdx===tr.i&&r.playing)?'Çalıyor':'Çal';
+      bPlay.onclick=()=>radAct('sd_play&idx='+tr.i);
+      div.appendChild(info); div.appendChild(bPlay);
+      sl.appendChild(div);
+    });
+    return;
+  }
+
   const rl=document.getElementById('radList'); rl.innerHTML='';
   r.stations.forEach((st,i)=>{
     const div=document.createElement('div');
@@ -574,6 +644,7 @@ async function loadState(fillForms){
     fillPinSel('btnVU',state.btns.volUp);
     fillPinSel('btnVD',state.btns.volDn);
     fillPinSel('btnPtt',state.btns.ptt);
+    fillPinSel('btnPlay',state.btns.play);
     checkBtnPins();
   }
 
@@ -722,7 +793,7 @@ async function saveAll(){
   await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast('Tüm ayarlar kaydedildi!');loadState(true);
 }
-const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[18,'GPIO 18 (KEY5 · VOL-)'],[5,'GPIO 5 (KEY6 · VOL+)'],[13,'GPIO 13 (KEY2/SD)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)'],[19,'GPIO 19 (KEY3 · WLED boşsa)']];
+const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[13,'GPIO 13 (KEY2 · Çal/Gece)'],[18,'GPIO 18 (KEY5 · VOL-/Önceki)'],[5,'GPIO 5 (KEY6 · VOL+/Sonraki)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)'],[19,'GPIO 19 (KEY3 · WLED boşsa)']];
 function fillPinSel(id,val){
   const el=document.getElementById(id); el.innerHTML='';
   PIN_OPTS.forEach(([p,lbl])=>{const o=document.createElement('option');o.value=String(p);o.textContent=lbl;el.appendChild(o);});
@@ -732,22 +803,23 @@ function checkBtnPins(){
   const vu=parseInt(document.getElementById('btnVU').value||255);
   const vd=parseInt(document.getElementById('btnVD').value||255);
   const pt=parseInt(document.getElementById('btnPtt').value||255);
+  const pl=parseInt(document.getElementById('btnPlay').value||255);
   const ledOn=state&&state.led&&state.led.en;
-  const ledPin=state&&state.led?state.led.pin:22;
+  const ledPin=state&&state.led?state.led.pin:19;
   const w=document.getElementById('btnWarn');
-  const active=[vu,vd,pt].filter(p=>p!==255);
+  const active=[vu,vd,pt,pl].filter(p=>p!==255);
   const dup=(new Set(active)).size!==active.length;
   const ledHit=ledOn&&active.includes(ledPin);
   if(ledHit){w.style.color='var(--err)';w.textContent='UYARI: Seçilen pin WLED (GPIO '+ledPin+') ile çakışıyor!';}
   else if(dup){w.style.color='var(--err)';w.textContent='UYARI: Aynı pin iki butona atanamaz!';}
-  else{w.style.color='var(--amb)';w.textContent='Butonları pin ↔ GND bağlayın. GPIO 0 aktifse boot portal tuşu devre dışı kalır.';}
+  else{w.style.color='var(--amb)';w.textContent='KEY5/KEY6 tek tık ses, çift tık parça/kanal • KEY2 kısa çal/dur, uzun Gece Modu (DIP 1=ON, DIP 3=ON).';}
 }
 async function setBrightness(v){
   await fetch('/api/brightness?v='+v,{method:'POST'});
   toast('Ekran parlaklığı: %'+v);
 }
 async function saveButtons(){
-  const body={volUp:parseInt(document.getElementById('btnVU').value),volDn:parseInt(document.getElementById('btnVD').value),ptt:parseInt(document.getElementById('btnPtt').value)};
+  const body={volUp:parseInt(document.getElementById('btnVU').value),volDn:parseInt(document.getElementById('btnVD').value),ptt:parseInt(document.getElementById('btnPtt').value),play:parseInt(document.getElementById('btnPlay').value)};
   const r=await fetch('/api/buttons',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast(r.ok?'Buton pinleri kaydedildi!':(await r.text()));
   if(r.ok) loadState(true);
@@ -875,6 +947,7 @@ void handleState() {
     btns["volUp"] = g_cfgPtr->btnVolUpPin;
     btns["volDn"] = g_cfgPtr->btnVolDownPin;
     btns["ptt"] = g_cfgPtr->btnPttPin;
+    btns["play"] = g_cfgPtr->btnPlayPin;
 
     JsonObject led = doc["led"].to<JsonObject>();
     led["en"] = g_cfgPtr->ledEnabled;
@@ -890,6 +963,13 @@ void handleState() {
     JsonObject radio = doc["radio"].to<JsonObject>();
     radio["playing"] = rd.isPlaying;
     radio["conn"] = rd.connecting;
+    radio["mode"] = rd.sourceMode;
+    radio["sdMounted"] = rd.sdMounted;
+    radio["sdPaused"] = rd.sdPaused;
+    radio["sdShuffle"] = rd.sdShuffle;
+    radio["sdIdx"] = rd.sdTrackIdx;
+    radio["sdCnt"] = rd.sdTrackCount;
+    radio["sdSec"] = rd.sdElapsedSec;
     radio["idx"] = rd.stationIdx;
     radio["vol"] = g_cfgPtr->volume;
     radio["name"] = rd.stationName;
@@ -981,19 +1061,29 @@ void handleRadio() {
     } else if (act == "stop") {
         radioStop();
     } else if (act == "toggle") {
-        radioToggle();
+        audioTogglePlayPause();
     } else if (act == "next") {
-        radioNext();
-        if (g_cfgPtr->radioStationCount > 0) {
+        audioNextItem();
+        if (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::RADIO) && g_cfgPtr->radioStationCount > 0) {
             g_cfgPtr->radioActiveIdx = (g_cfgPtr->radioActiveIdx + 1) % g_cfgPtr->radioStationCount;
             saveRadioStations(*g_cfgPtr);
         }
     } else if (act == "prev") {
-        radioPrev();
-        if (g_cfgPtr->radioStationCount > 0) {
+        audioPrevItem();
+        if (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::RADIO) && g_cfgPtr->radioStationCount > 0) {
             g_cfgPtr->radioActiveIdx = (g_cfgPtr->radioActiveIdx + g_cfgPtr->radioStationCount - 1) % g_cfgPtr->radioStationCount;
             saveRadioStations(*g_cfgPtr);
         }
+    } else if (act == "mode") {
+        audioSetSourceMode(static_cast<uint8_t>(g_web.arg("m").toInt()));
+    } else if (act == "sd_play") {
+        sdPlay(static_cast<uint16_t>(g_web.arg("idx").toInt()));
+    } else if (act == "sd_rescan") {
+        sdRescan();
+    } else if (act == "sd_shuffle") {
+        RadioState st{};
+        radioCopyState(st);
+        sdSetShuffle(!st.sdShuffle);
     } else if (act == "vol") {
         const uint8_t vol = static_cast<uint8_t>(constrain(g_web.arg("v").toInt(), 0, 100));
         g_cfgPtr->volume = vol;
@@ -1270,6 +1360,22 @@ void webUiStart(DeviceConfig& cfg) {
         g_web.on("/api/page", HTTP_POST, handlePage);
         g_web.on("/api/ui", HTTP_POST, handleUiQuick);
         g_web.on("/api/radio", HTTP_POST, handleRadio);
+        g_web.on("/api/sd/tracks", HTTP_GET, []() {
+            const uint16_t cnt = sdGetTrackCount();
+            JsonDocument doc;
+            JsonArray arr = doc.to<JsonArray>();
+            char nm[64];
+            for (uint16_t i = 0; i < cnt; ++i) {
+                if (sdGetTrackName(i, nm, sizeof(nm))) {
+                    JsonObject o = arr.add<JsonObject>();
+                    o["i"] = i;
+                    o["n"] = nm;
+                }
+            }
+            String out;
+            serializeJson(doc, out);
+            g_web.send(200, "application/json; charset=utf-8", out);
+        });
         g_web.on("/api/led", HTTP_POST, handleLed);
         g_web.on("/api/config", HTTP_POST, handleConfigPost);
         g_web.on("/api/action", HTTP_POST, handleAction);
@@ -1342,18 +1448,19 @@ void webUiStart(DeviceConfig& cfg) {
             const int vu = d["volUp"] | g_cfgPtr->btnVolUpPin;
             const int vd = d["volDn"] | g_cfgPtr->btnVolDownPin;
             const int pt = d["ptt"] | g_cfgPtr->btnPttPin;
-            if (!validOrOff(vu) || !validOrOff(vd) || !validOrOff(pt)) {
+            const int pl = d["play"] | g_cfgPtr->btnPlayPin;
+            if (!validOrOff(vu) || !validOrOff(vd) || !validOrOff(pt) || !validOrOff(pl)) {
                 g_web.send(400, "text/plain", "Geçersiz pin");
                 return;
             }
-            const int active[3] = {vu, vd, pt};
-            for (int i = 0; i < 3; ++i) {
+            const int active[4] = {vu, vd, pt, pl};
+            for (int i = 0; i < 4; ++i) {
                 if (active[i] == BTN_PIN_DISABLED) continue;
                 if (g_cfgPtr->ledEnabled && active[i] == g_cfgPtr->ledPin) {
                     g_web.send(400, "text/plain", "WLED pini ile çakışıyor");
                     return;
                 }
-                for (int j = i + 1; j < 3; ++j) {
+                for (int j = i + 1; j < 4; ++j) {
                     if (active[i] == active[j]) {
                         g_web.send(400, "text/plain", "Aynı pin iki butona atanamaz");
                         return;
@@ -1363,6 +1470,7 @@ void webUiStart(DeviceConfig& cfg) {
             g_cfgPtr->btnVolUpPin = static_cast<uint8_t>(vu);
             g_cfgPtr->btnVolDownPin = static_cast<uint8_t>(vd);
             g_cfgPtr->btnPttPin = static_cast<uint8_t>(pt);
+            g_cfgPtr->btnPlayPin = static_cast<uint8_t>(pl);
             saveConfig(*g_cfgPtr);
             g_pending = {WebActionType::BUTTONS_UPDATED, 0};
             g_web.send(200, "text/plain", "OK");

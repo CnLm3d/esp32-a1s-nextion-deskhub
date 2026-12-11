@@ -285,6 +285,7 @@ void loadConfig(DeviceConfig& cfg) {
     cfg.btnVolUpPin = prefs.getUChar("btnVU", DEFAULT_BTN_VOL_UP_PIN);
     cfg.btnVolDownPin = prefs.getUChar("btnVD", DEFAULT_BTN_VOL_DOWN_PIN);
     cfg.btnPttPin = prefs.getUChar("btnPtt", DEFAULT_BTN_PTT_PIN);
+    cfg.btnPlayPin = prefs.getUChar("btnPlay", DEFAULT_BTN_PLAY_PIN);
 
     cfg.ledEnabled = prefs.getBool("ledEn", true);
 #ifdef CYD_2432S028R
@@ -293,7 +294,7 @@ void loadConfig(DeviceConfig& cfg) {
     cfg.ldrEnabled = prefs.getBool("ldrEn", true);
 #elif defined(ESP32_A1S_AUDIOKIT)
     cfg.ledPin = prefs.getUChar("ledPin", DEFAULT_LED_PIN);
-    if (cfg.ledPin != 23 && cfg.ledPin != 13 && cfg.ledPin != 14 && cfg.ledPin != 4) {
+    if (cfg.ledPin != 19 && cfg.ledPin != 13 && cfg.ledPin != 14 && cfg.ledPin != 4) {
         cfg.ledPin = DEFAULT_LED_PIN;
     }
     cfg.batteryEnabled = prefs.getBool("batEn", false);
@@ -447,6 +448,7 @@ void saveConfig(const DeviceConfig& cfg) {
     prefs.putUChar("btnVU", cfg.btnVolUpPin);
     prefs.putUChar("btnVD", cfg.btnVolDownPin);
     prefs.putUChar("btnPtt", cfg.btnPttPin);
+    prefs.putUChar("btnPlay", cfg.btnPlayPin);
     const uint8_t wCnt = min<uint8_t>(cfg.wifiCount, static_cast<uint8_t>(MAX_SAVED_WIFIS));
     prefs.putUChar("wfCnt", wCnt);
     for (uint8_t i = 0; i < wCnt; ++i) {

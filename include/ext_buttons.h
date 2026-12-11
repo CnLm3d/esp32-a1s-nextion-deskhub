@@ -7,6 +7,10 @@ struct ExtButtonEvents {
     bool pttDown;
     bool pttPressedEdge;
     bool pttReleasedEdge;
+    bool playShortClick;
+    bool playLongPress;
+    bool prevTrackClick;
+    bool nextTrackClick;
 };
 
 bool extBtnIsValidPin(uint8_t pin);

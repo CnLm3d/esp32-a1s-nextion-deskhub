@@ -29,6 +29,7 @@ void uiNxMusicDraw(const DeviceConfig& cfg, const RadioState& radio, uint8_t sel
 void uiNxMusicDrawMeter(const RadioState& radio);
 void uiNxMusicDrawVolume(uint8_t volume);
 void uiNxDrawVolumeBanner(uint8_t volume);
+void uiNxDrawStatusBanner(const char* text, uint16_t accentCol);
 
 void uiNxMenuDraw(const DeviceConfig& cfg, bool hasUpdate);
 void uiNxSettingsDraw(const DeviceConfig& cfg, const FirmwareUpdateInfo& upd);

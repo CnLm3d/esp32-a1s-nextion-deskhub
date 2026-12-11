@@ -5,25 +5,37 @@
 namespace {
 
 constexpr uint32_t EXT_DEBOUNCE_MS = 45;
-constexpr uint32_t EXT_HOLD_REPEAT_DELAY_MS = 450;
-constexpr uint32_t EXT_HOLD_REPEAT_INTERVAL_MS = 180;
+constexpr uint32_t EXT_LONG_PRESS_MS = 650;
+constexpr uint32_t EXT_DOUBLE_CLICK_MS = 340;
+constexpr uint32_t EXT_HOLD_REPEAT_DELAY_MS = 400;
+constexpr uint32_t EXT_HOLD_REPEAT_INTERVAL_MS = 160;
 
 struct DebouncedBtn {
     uint8_t pin = BTN_PIN_DISABLED;
     bool stableDown = false;
     bool lastRaw = false;
+    bool longFired = false;
+    bool holdRepeated = false;
+    bool doubleConsumed = false;
+    uint8_t pendingClicks = 0;
     uint32_t rawChangeMs = 0;
     uint32_t downAtMs = 0;
     uint32_t lastRepeatMs = 0;
+    uint32_t lastReleaseMs = 0;
 
     void setPin(uint8_t newPin) {
         if (pin == newPin) return;
         pin = newPin;
         stableDown = false;
         lastRaw = false;
+        longFired = false;
+        holdRepeated = false;
+        doubleConsumed = false;
+        pendingClicks = 0;
         rawChangeMs = millis();
         downAtMs = 0;
         lastRepeatMs = 0;
+        lastReleaseMs = 0;
         if (pin != BTN_PIN_DISABLED) {
             // GPIO 34..39 are input-only without internal pull-up resistors
             pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLUP);
@@ -49,10 +61,17 @@ struct DebouncedBtn {
         return 0;
     }
 
-    bool pollRepeat(uint32_t nowMs) {
-        if (pin == BTN_PIN_DISABLED || !stableDown) return false;
-        if ((nowMs - downAtMs) >= EXT_HOLD_REPEAT_DELAY_MS &&
-            (nowMs - lastRepeatMs) >= EXT_HOLD_REPEAT_INTERVAL_MS) {
+    bool pollHoldStep(uint32_t nowMs) {
+        if (pin == BTN_PIN_DISABLED || !stableDown || doubleConsumed) return false;
+        if (!holdRepeated) {
+            if ((nowMs - downAtMs) >= EXT_HOLD_REPEAT_DELAY_MS) {
+                holdRepeated = true;
+                lastRepeatMs = nowMs;
+                return true;
+            }
+            return false;
+        }
+        if ((nowMs - lastRepeatMs) >= EXT_HOLD_REPEAT_INTERVAL_MS) {
             lastRepeatMs = nowMs;
             return true;
         }
@@ -63,11 +82,49 @@ struct DebouncedBtn {
 DebouncedBtn g_btnVolUp;
 DebouncedBtn g_btnVolDn;
 DebouncedBtn g_btnPtt;
+DebouncedBtn g_btnPlay;
 
-uint8_t sanitizeBtnPin(uint8_t req, const DeviceConfig& cfg, uint8_t usedA = BTN_PIN_DISABLED, uint8_t usedB = BTN_PIN_DISABLED) {
+void pollTapDoubleHold(DebouncedBtn& b, uint32_t nowMs, bool& outSingle, bool& outDouble, bool& outHoldStep) {
+    outSingle = false;
+    outDouble = false;
+    outHoldStep = false;
+    if (b.pin == BTN_PIN_DISABLED) return;
+
+    const int8_t edge = b.poll(nowMs);
+    if (edge > 0) {
+        if (b.pendingClicks == 1 && (nowMs - b.lastReleaseMs) <= EXT_DOUBLE_CLICK_MS) {
+            b.pendingClicks = 0;
+            b.doubleConsumed = true;
+            b.holdRepeated = false;
+            outDouble = true;
+        } else {
+            b.doubleConsumed = false;
+            b.holdRepeated = false;
+        }
+    } else if (edge < 0) {
+        if (!b.doubleConsumed && !b.holdRepeated) {
+            b.pendingClicks = 1;
+            b.lastReleaseMs = nowMs;
+        }
+        b.doubleConsumed = false;
+        b.holdRepeated = false;
+    } else if (b.stableDown) {
+        if (b.pollHoldStep(nowMs)) {
+            outHoldStep = true;
+        }
+    } else if (b.pendingClicks == 1 && (nowMs - b.lastReleaseMs) >= EXT_DOUBLE_CLICK_MS) {
+        b.pendingClicks = 0;
+        outSingle = true;
+    }
+}
+
+uint8_t sanitizeBtnPin(uint8_t req, const DeviceConfig& cfg,
+                       uint8_t usedA = BTN_PIN_DISABLED,
+                       uint8_t usedB = BTN_PIN_DISABLED,
+                       uint8_t usedC = BTN_PIN_DISABLED) {
     if (!extBtnIsValidPin(req)) return BTN_PIN_DISABLED;
     if (cfg.ledEnabled && req == cfg.ledPin) return BTN_PIN_DISABLED;
-    if (req == usedA || req == usedB) return BTN_PIN_DISABLED;
+    if (req == usedA || req == usedB || req == usedC) return BTN_PIN_DISABLED;
     return req;
 }
 
@@ -81,32 +138,47 @@ void extButtonsApplyConfig(const DeviceConfig& cfg) {
     const uint8_t pUp = sanitizeBtnPin(cfg.btnVolUpPin, cfg);
     const uint8_t pDn = sanitizeBtnPin(cfg.btnVolDownPin, cfg, pUp);
     const uint8_t pPtt = sanitizeBtnPin(cfg.btnPttPin, cfg, pUp, pDn);
+    const uint8_t pPlay = sanitizeBtnPin(cfg.btnPlayPin, cfg, pUp, pDn, pPtt);
     g_btnVolUp.setPin(pUp);
     g_btnVolDn.setPin(pDn);
     g_btnPtt.setPin(pPtt);
+    g_btnPlay.setPin(pPlay);
 }
 
 ExtButtonEvents extButtonsPoll(uint32_t nowMs) {
     ExtButtonEvents ev{};
 
-    const int8_t eUp = g_btnVolUp.poll(nowMs);
-    if (eUp > 0 || g_btnVolUp.pollRepeat(nowMs)) {
-        ++ev.volSteps;
-    }
+    bool single = false, dbl = false, holdStep = false;
+    pollTapDoubleHold(g_btnVolUp, nowMs, single, dbl, holdStep);
+    if (single || holdStep) ++ev.volSteps;
+    if (dbl) ev.nextTrackClick = true;
 
-    const int8_t eDn = g_btnVolDn.poll(nowMs);
-    if (eDn > 0 || g_btnVolDn.pollRepeat(nowMs)) {
-        --ev.volSteps;
-    }
+    pollTapDoubleHold(g_btnVolDn, nowMs, single, dbl, holdStep);
+    if (single || holdStep) --ev.volSteps;
+    if (dbl) ev.prevTrackClick = true;
 
     const int8_t ePtt = g_btnPtt.poll(nowMs);
     ev.pttDown = g_btnPtt.stableDown;
     ev.pttPressedEdge = (ePtt > 0);
     ev.pttReleasedEdge = (ePtt < 0);
+
+    const int8_t ePlay = g_btnPlay.poll(nowMs);
+    if (ePlay > 0) {
+        g_btnPlay.longFired = false;
+    } else if (ePlay < 0) {
+        if (!g_btnPlay.longFired) ev.playShortClick = true;
+        g_btnPlay.longFired = false;
+    } else if (g_btnPlay.stableDown && !g_btnPlay.longFired &&
+               (nowMs - g_btnPlay.downAtMs) >= EXT_LONG_PRESS_MS) {
+        g_btnPlay.longFired = true;
+        ev.playLongPress = true;
+    }
+
     return ev;
 }
 
 bool extButtonsUsesPin(uint8_t pin) {
     if (pin == BTN_PIN_DISABLED) return false;
-    return (g_btnVolUp.pin == pin || g_btnVolDn.pin == pin || g_btnPtt.pin == pin);
+    return (g_btnVolUp.pin == pin || g_btnVolDn.pin == pin ||
+            g_btnPtt.pin == pin || g_btnPlay.pin == pin);
 }

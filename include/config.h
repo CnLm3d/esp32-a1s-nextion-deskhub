@@ -57,8 +57,12 @@ constexpr uint8_t DEFAULT_BUZZER_PIN = 0; // I2S codec chimes used instead of pa
 // Onboard / External Physical Buttons (Active LOW; GPIO 36 is input-only with PCB pull-up)
 constexpr uint8_t BTN_PIN_DISABLED         = 255;
 constexpr uint8_t DEFAULT_BTN_PTT_PIN      = 36; // KEY1: AI Bas-Konus
-constexpr uint8_t DEFAULT_BTN_VOL_DOWN_PIN = 18; // KEY5: Ses Azalt
-constexpr uint8_t DEFAULT_BTN_VOL_UP_PIN   = 5;  // KEY6: Ses Artir
+constexpr uint8_t DEFAULT_BTN_PLAY_PIN     = 13; // KEY2 (DIP 1=ON): Oynat/Duraklat + Uzun Gece Modu
+constexpr uint8_t DEFAULT_BTN_VOL_DOWN_PIN = 18; // KEY5: Ses Azalt / Cift Tik Onceki
+constexpr uint8_t DEFAULT_BTN_VOL_UP_PIN   = 5;  // KEY6: Ses Artir / Cift Tik Sonraki
+
+// SD Card Detect pin on ESP32-A1S Audio Kit V2.2 (active LOW, input-only)
+constexpr int8_t PIN_SD_DET                = 34;
 
 // Default Wi-Fi & Location
 constexpr char DEFAULT_WIFI_SSID[] = "WIFI_ADINIZ";

@@ -1468,6 +1468,19 @@ void uiNxNewsDraw(const NewsData& news, uint8_t itemIdx, bool fetching) {
 
 void uiNxMusicDrawMeter(const RadioState& radio) {
     drawMusicMeterBars(radio);
+    if (radio.sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3) && radio.isPlaying) {
+        static uint32_t s_lastSec = 0xFFFFFFFFUL;
+        if (radio.sdElapsedSec != s_lastSec) {
+            s_lastSec = radio.sdElapsedSec;
+            const auto& p = uiPalette();
+            char tmBuf[32];
+            snprintf(tmBuf, sizeof(tmBuf), "SD MP3 • %02lu:%02lu",
+                     static_cast<unsigned long>(radio.sdElapsedSec / 60UL),
+                     static_cast<unsigned long>(radio.sdElapsedSec % 60UL));
+            nxFillRect(24, 77, 190, 16, p.surface);
+            nxDrawText(24, 77, tmBuf, NxFont::F8X16, p.cyan, p.surface, false, NxAlign::LEFT);
+        }
+    }
     nxUpdate();
 }
 
@@ -1493,67 +1506,119 @@ void uiNxDrawVolumeBanner(uint8_t volume) {
     nxUpdate();
 }
 
+void uiNxDrawStatusBanner(const char* text, uint16_t accentCol) {
+    const auto& p = uiPalette();
+    const uint16_t col = (accentCol != 0) ? accentCol : p.accent2;
+    nxFillRect(76, 3, 328, 22, p.cardTop);
+    nxDrawRect(76, 3, 328, 22, col);
+    nxDrawText(240, 6, (text && text[0]) ? text : "--", NxFont::F8X16, col, p.cardTop, false, NxAlign::CENTER);
+    nxUpdate();
+}
+
 void uiNxMusicDraw(const DeviceConfig& cfg, const RadioState& radio, uint8_t selectedStationIdx, bool fetching) {
     const auto& p = uiPalette();
+    const bool isSd = (radio.sourceMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+    const uint16_t themeCol = isSd ? p.cyan : p.radio;
     nxClear(p.bg);
-    drawTopBar("İnternet Radyosu", "", fetching || radio.connecting, true);
+    drawTopBar(isSd ? "SD MP3 Çalar" : "İnternet Radyosu", "", fetching || radio.connecting, true);
 
-    // Station selector bar with < and > touch buttons
+    // Selector bar with < and > touch buttons
     nxFillRoundRect(12, 34, 44, 32, 6, p.cardTop);
-    nxDrawRoundRect(12, 34, 44, 32, 6, p.radio);
-    nxDrawText(34, 40, "<", NxFont::F10X20, p.radio, p.cardTop, false, NxAlign::CENTER);
+    nxDrawRoundRect(12, 34, 44, 32, 6, themeCol);
+    nxDrawText(34, 40, "<", NxFont::F10X20, themeCol, p.cardTop, false, NxAlign::CENTER);
 
     nxFillRoundRect(62, 34, 356, 32, 6, p.surface);
-    nxDrawRoundRect(62, 34, 356, 32, 6, p.radio);
+    nxDrawRoundRect(62, 34, 356, 32, 6, themeCol);
 
     char stBuf[64];
-    const uint8_t stCount = cfg.radioStationCount;
-    if (stCount > 0) {
-        const uint8_t idx = selectedStationIdx % stCount;
-        const char* selName = cfg.radioStations[idx].name[0] ? cfg.radioStations[idx].name : "Kanal";
-        const bool isCurrent = (idx == radio.stationIdx);
-        snprintf(stBuf, sizeof(stBuf), "%u/%u • %s%s",
-                 static_cast<unsigned>(idx + 1),
-                 static_cast<unsigned>(stCount),
-                 selName,
-                 (isCurrent && radio.isPlaying) ? " (Çalıyor)" : "");
+    if (isSd) {
+        if (radio.sdTrackCount > 0) {
+            const uint16_t idx = radio.sdTrackIdx % radio.sdTrackCount;
+            const char* trk = radio.stationName[0] ? radio.stationName : "MP3";
+            snprintf(stBuf, sizeof(stBuf), "%u/%u • %s",
+                     static_cast<unsigned>(idx + 1),
+                     static_cast<unsigned>(radio.sdTrackCount),
+                     trk);
+        } else if (!radio.sdMounted) {
+            strlcpy(stBuf, "SD Kart Yok (DIP 3=ON)", sizeof(stBuf));
+        } else {
+            strlcpy(stBuf, "SD'de .mp3 bulunamadı", sizeof(stBuf));
+        }
     } else {
-        strlcpy(stBuf, "Kanal yok — Web UI'dan ekleyin", sizeof(stBuf));
+        const uint8_t stCount = cfg.radioStationCount;
+        if (stCount > 0) {
+            const uint8_t idx = selectedStationIdx % stCount;
+            const char* selName = cfg.radioStations[idx].name[0] ? cfg.radioStations[idx].name : "Kanal";
+            const bool isCurrent = (idx == radio.stationIdx);
+            snprintf(stBuf, sizeof(stBuf), "%u/%u • %s%s",
+                     static_cast<unsigned>(idx + 1),
+                     static_cast<unsigned>(stCount),
+                     selName,
+                     (isCurrent && radio.isPlaying) ? " (Çalıyor)" : "");
+        } else {
+            strlcpy(stBuf, "Kanal yok — Web UI'dan ekleyin", sizeof(stBuf));
+        }
     }
     nxDrawText(240, 42, stBuf, NxFont::F8X16, p.text, p.surface, false, NxAlign::CENTER);
 
     nxFillRoundRect(424, 34, 44, 32, 6, p.cardTop);
-    nxDrawRoundRect(424, 34, 44, 32, 6, p.radio);
-    nxDrawText(446, 40, ">", NxFont::F10X20, p.radio, p.cardTop, false, NxAlign::CENTER);
+    nxDrawRoundRect(424, 34, 44, 32, 6, themeCol);
+    nxDrawText(446, 40, ">", NxFont::F10X20, themeCol, p.cardTop, false, NxAlign::CENTER);
 
     // Now-Playing + VU Card (y: 72..148)
-    const uint16_t cardBorder = radio.hasError ? p.err : (radio.isPlaying ? p.radio : p.border);
+    const uint16_t cardBorder = radio.hasError ? p.err : (radio.isPlaying ? themeCol : p.border);
     nxFillRoundRect(12, 72, 456, 76, 8, p.surface);
     nxDrawRoundRect(12, 72, 456, 76, 8, cardBorder);
 
-    const char* statusTxt = radio.statusMsg[0] ? radio.statusMsg : (radio.isPlaying ? "CANLI MP3 • ES8388 I2S" : "Hazır");
-    nxDrawText(24, 77, statusTxt, NxFont::F8X16,
-               radio.hasError ? p.err : (radio.connecting ? p.accent2 : p.radio),
+    char statusLine[48];
+    if (isSd && (radio.isPlaying || radio.sdPaused)) {
+        snprintf(statusLine, sizeof(statusLine), "SD MP3 %s • %02lu:%02lu",
+                 radio.isPlaying ? "Çalıyor" : "Duraklatıldı",
+                 static_cast<unsigned long>(radio.sdElapsedSec / 60UL),
+                 static_cast<unsigned long>(radio.sdElapsedSec % 60UL));
+    } else if (radio.statusMsg[0]) {
+        strlcpy(statusLine, radio.statusMsg, sizeof(statusLine));
+    } else {
+        strlcpy(statusLine, radio.isPlaying ? "CANLI MP3 • ES8388 I2S" : "Hazır", sizeof(statusLine));
+    }
+    nxDrawText(24, 77, statusLine, NxFont::F8X16,
+               radio.hasError ? p.err : (radio.connecting ? p.accent2 : themeCol),
                p.surface, false, NxAlign::LEFT);
 
-    const char* mainTitle = radio.streamTitle[0] ? radio.streamTitle : (radio.stationName[0] ? radio.stationName : "İnternet Radyosu");
+    const char* mainTitle = radio.streamTitle[0] ? radio.streamTitle
+                          : (radio.stationName[0] ? radio.stationName : (isSd ? "SD MP3 Çalar" : "İnternet Radyosu"));
     nxDrawText(24, 98, mainTitle, NxFont::F10X20, p.text, p.surface, false, NxAlign::LEFT);
     drawMusicMeterBars(radio);
 
     // Direct touch volume slider (y: 154..184)
     drawMusicVolumeBar(cfg.volume);
 
-    // Bottom Action buttons (y: 190..232)
-    const bool active = radio.isPlaying || radio.connecting;
-    nxFillRoundRect(12, 190, 248, 42, 7, active ? p.radio : p.surface);
-    nxDrawRoundRect(12, 190, 248, 42, 7, p.radio);
-    nxDrawText(136, 201, active ? "DURDUR" : "ÇAL", NxFont::F10X20,
-               active ? p.onAccent : p.radio, active ? p.radio : p.surface, false, NxAlign::CENTER);
+    // Bottom 3 Action buttons (y: 190..232)
+    nxFillRoundRect(12, 190, 136, 42, 7, p.cardTop);
+    nxDrawRoundRect(12, 190, 136, 42, 7, themeCol);
+    nxDrawText(80, 203, isSd ? "Mod: SD MP3" : "Mod: RADYO", NxFont::F8X16, themeCol, p.cardTop, false, NxAlign::CENTER);
 
-    const bool vuOn = (cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU) || cfg.ledMode == static_cast<uint8_t>(LedMode::AUTO));
-    nxFillRoundRect(270, 190, 198, 42, 7, p.cardTop);
-    nxDrawRoundRect(270, 190, 198, 42, 7, p.purple);
-    nxDrawText(369, 203, vuOn ? "WLED: Oto VU" : "WLED: VU Aç", NxFont::F8X16, p.purple, p.cardTop, false, NxAlign::CENTER);
+    const bool active = radio.isPlaying || radio.connecting;
+    const char* playTxt = active ? (isSd ? "DURAKLAT" : "DURDUR") : ((isSd && radio.sdPaused) ? "DEVAM" : "ÇAL");
+    nxFillRoundRect(156, 190, 172, 42, 7, active ? themeCol : p.surface);
+    nxDrawRoundRect(156, 190, 172, 42, 7, themeCol);
+    nxDrawText(242, 201, playTxt, NxFont::F10X20,
+               active ? p.onAccent : themeCol, active ? themeCol : p.surface, false, NxAlign::CENTER);
+
+    if (isSd) {
+        const bool needScan = (!radio.sdMounted || radio.sdTrackCount == 0);
+        const uint16_t rCol = needScan ? p.accent2 : (radio.sdShuffle ? p.gold : p.muted);
+        nxFillRoundRect(336, 190, 132, 42, 7, p.cardTop);
+        nxDrawRoundRect(336, 190, 132, 42, 7, rCol);
+        nxDrawText(402, 203,
+                   needScan ? "SD Tara" : (radio.sdShuffle ? "Karışık: AÇ" : "Karışık: KAP"),
+                   NxFont::F8X16, rCol, p.cardTop, false, NxAlign::CENTER);
+    } else {
+        const bool vuOn = (cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU) || cfg.ledMode == static_cast<uint8_t>(LedMode::AUTO));
+        nxFillRoundRect(336, 190, 132, 42, 7, p.cardTop);
+        nxDrawRoundRect(336, 190, 132, 42, 7, p.purple);
+        nxDrawText(402, 203, vuOn ? "WLED: Oto VU" : "WLED: VU Aç", NxFont::F8X16, p.purple, p.cardTop, false, NxAlign::CENTER);
+    }
 
     drawTouchBottomNav(4);
     nxUpdate();
@@ -1575,7 +1640,7 @@ void uiNxMenuDraw(const DeviceConfig& cfg, bool hasUpdate) {
         {"Dünya",     "4 Şehir"},
         {"Alarm",     "3 Alarm"},
         {"Haber",     "Gündem"},
-        {"Radyo",     "MP3 I2S"},
+        {"Radyo/SD",  "MP3 I2S"},
         {"AI Sohbet", "Bas-Konuş"},
         {"Ayarlar",   "Sistem"}
     };

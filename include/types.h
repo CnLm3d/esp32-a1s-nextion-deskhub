@@ -137,9 +137,15 @@ struct DeviceConfig {
     uint8_t btnVolUpPin;      // 255 = disabled
     uint8_t btnVolDownPin;    // 255 = disabled
     uint8_t btnPttPin;        // 255 = disabled
+    uint8_t btnPlayPin;       // 255 = disabled
     uint8_t wifiCount;
     WifiCred savedWifis[MAX_SAVED_WIFIS];
     bool nixieHdFlicker;      // true: use 4-frame plasma flicker sprites (40..74)
+};
+
+enum class AudioSourceMode : uint8_t {
+    RADIO = 0,
+    SD_MP3 = 1
 };
 
 enum class AiStatus : uint8_t {
@@ -166,6 +172,15 @@ struct RadioState {
     bool isPlaying;
     bool connecting;
     bool hasError;
+    uint8_t sourceMode; // AudioSourceMode (0=RADIO, 1=SD_MP3)
+    bool sdMounted;
+    bool sdPaused;
+    bool sdShuffle;
+    uint16_t sdTrackIdx;
+    uint16_t sdTrackCount;
+    uint32_t sdElapsedSec;
+    uint32_t sdPosBytes;
+    uint32_t sdFileBytes;
     uint8_t stationIdx;
     uint8_t stationCount;
     uint8_t volume;
