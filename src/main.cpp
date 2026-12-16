@@ -85,6 +85,8 @@ uint32_t g_touchPttDownAtMs = 0;
 bool g_touchPttToggleMode = false;
 uint32_t g_extPttDownAtMs = 0;
 bool g_extPttToggleMode = false;
+uint32_t g_ringPttDownMs = 0;
+bool g_ringPttConsumed = false;
 bool g_globalPttActive = false;
 PageId g_globalPttReturnPage = PageId::CLOCK;
 bool g_globalPttResumeRadio = false;
@@ -183,6 +185,7 @@ void connectWifiWithUi() {
         }
     };
 
+    int8_t connectedCandIdx = -1;
     const uint8_t attempts = (candN > 0) ? candN : 1;
     for (uint8_t a = 0; a < attempts && WiFi.status() != WL_CONNECTED; ++a) {
         const char* trySsid = (candN > 0) ? g_cfg.savedWifis[cands[a].idx].ssid : g_cfg.ssid;
@@ -200,14 +203,65 @@ void connectWifiWithUi() {
             checkBootPortal();
             delay(100);
         }
+        if (WiFi.status() == WL_CONNECTED && candN > 0) {
+            connectedCandIdx = static_cast<int8_t>(cands[a].idx);
+        }
     }
 
     if (WiFi.status() == WL_CONNECTED) {
+        if (connectedCandIdx >= 0 && connectedCandIdx < wCnt) {
+            strlcpy(g_cfg.ssid, g_cfg.savedWifis[connectedCandIdx].ssid, sizeof(g_cfg.ssid));
+            strlcpy(g_cfg.pass, g_cfg.savedWifis[connectedCandIdx].pass, sizeof(g_cfg.pass));
+        }
         showSplash((String("deskhub.local • ") + WiFi.localIP().toString()).c_str());
         delay(750);
     } else {
-        showSplash("Wi-Fi bekleniyor (arka planda denenecek)");
-        delay(850);
+        char detail[64];
+        if (wCnt > 1) {
+            snprintf(detail, sizeof(detail), "%u kayıtlı ağ denendi, bağlantı yok", static_cast<unsigned>(wCnt));
+        } else if (g_cfg.ssid[0] != '\0' && strcmp(g_cfg.ssid, "WIFI_ADINIZ") != 0) {
+            snprintf(detail, sizeof(detail), "Ağ: %.24s erişilemedi", g_cfg.ssid);
+        } else {
+            strlcpy(detail, "Kayıtlı Wi-Fi ağı bulunamadı", sizeof(detail));
+        }
+
+        // Wait briefly for any held boot press/touch release so portal isn't entered by mistake
+        const uint32_t relWaitStart = millis();
+        while ((millis() - relWaitStart) < 400UL) {
+            const NextionTouchEvent relEv = nxTouchPoll();
+            const bool pttDown = (digitalRead(DEFAULT_BTN_PTT_PIN) == LOW);
+            if (!relEv.isDown && !pttDown) break;
+            delay(20);
+        }
+
+        constexpr uint8_t WARN_SECS = 15;
+        uint8_t prevSecs = WARN_SECS;
+        uiNxDrawWifiWarnScreen(detail, WARN_SECS, WARN_SECS, true);
+        const uint32_t warnStartMs = millis();
+        while ((millis() - warnStartMs) < (static_cast<uint32_t>(WARN_SECS) * 1000UL)) {
+            if (WiFi.status() == WL_CONNECTED) {
+                showSplash((String("deskhub.local • ") + WiFi.localIP().toString()).c_str());
+                delay(700);
+                return;
+            }
+            const uint32_t elapsed = millis() - warnStartMs;
+            const uint8_t remSecs = static_cast<uint8_t>(
+                constrain(static_cast<int32_t>(WARN_SECS) - static_cast<int32_t>(elapsed / 1000UL), 0, static_cast<int32_t>(WARN_SECS)));
+            if (remSecs != prevSecs) {
+                prevSecs = remSecs;
+                uiNxDrawWifiWarnScreen(detail, remSecs, WARN_SECS, false);
+            }
+            const NextionTouchEvent tev = nxTouchPoll();
+            const ExtButtonEvents eb = extButtonsPoll(millis());
+            if (tev.isDown || eb.pttPressedEdge) {
+                delay(180);
+                runSetupPortal(g_cfg);
+                return;
+            }
+            delay(40);
+        }
+        uiNxDrawWifiWarnScreen(detail, 0, WARN_SECS, false);
+        delay(120);
     }
 }
 
@@ -375,6 +429,8 @@ void startRingingAlarm(int8_t idx, uint32_t now) {
     g_ringInvert = false;
     g_lastRingFlashMs = now;
     g_lastChimeMs = 0;
+    g_ringPttDownMs = 0;
+    g_ringPttConsumed = false;
 
     const AlarmItem& a = g_cfg.alarms[idx];
     const uint8_t startVol = a.fadeIn ? 20 : g_cfg.volume;
@@ -844,6 +900,7 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
                     radioCopyState(g_radio);
                     g_dirty = true;
                 } else {
+#if ENABLE_WLED
                     g_cfg.ledEnabled = true;
                     g_cfg.ledMode = (g_cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU))
                                         ? static_cast<uint8_t>(LedMode::AUTO)
@@ -851,6 +908,9 @@ void handleNextionTouch(const NextionTouchEvent& ev, uint32_t now) {
                     saveConfig(g_cfg);
                     ledUpdateConfig(g_cfg);
                     g_dirty = true;
+#else
+                    enterPage(PageId::NIGHT);
+#endif
                 }
             }
         }
@@ -1190,7 +1250,7 @@ void loop() {
 
     handleNextionTouch(nxTouchPoll(), now);
 
-    // Physical buttons (KEY1 PTT, KEY2 Play/Night, KEY5 VOL-/Prev, KEY6 VOL+/Next)
+    // Physical buttons (KEY1 PTT, KEY2 Play/Night, KEY3 Theme/Source in NO_WLED, KEY5 VOL-/Prev, KEY6 VOL+/Next)
     {
         const ExtButtonEvents eb = extButtonsPoll(now);
         if (eb.volSteps != 0) {
@@ -1226,6 +1286,27 @@ void loop() {
                 showQuickBanner(msg, isSd ? uiPalette().cyan : uiPalette().radio, now);
             }
         }
+        if (eb.extraLongPress && g_ringingIdx < 0 && !g_updatePromptOpen) {
+            const uint8_t nextMode = (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::SD_MP3))
+                                         ? static_cast<uint8_t>(AudioSourceMode::RADIO)
+                                         : static_cast<uint8_t>(AudioSourceMode::SD_MP3);
+            audioSetSourceMode(nextMode);
+            radioCopyState(g_radio);
+            const bool isSd = (nextMode == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
+            showQuickBanner(isSd ? "Kaynak: SD MP3" : "Kaynak: İnternet Radyosu",
+                            isSd ? uiPalette().cyan : uiPalette().radio, now);
+        } else if (eb.extraShortClick && g_ringingIdx < 0 && !g_updatePromptOpen) {
+            if (g_page == PageId::NIGHT) {
+                g_nightWakeUntilMs = now + 120000UL;
+                enterPage(PageId::CLOCK);
+            } else if (g_page == PageId::CLOCK) {
+                g_cfg.clockTheme = nextNxClockTheme(g_cfg.clockTheme);
+                saveConfig(g_cfg);
+                enterPage(PageId::CLOCK);
+            } else {
+                enterPage(PageId::CLOCK);
+            }
+        }
         if ((eb.prevTrackClick || eb.nextTrackClick) && g_ringingIdx < 0 && !g_updatePromptOpen) {
             const bool isSd = (audioGetSourceMode() == static_cast<uint8_t>(AudioSourceMode::SD_MP3));
             if (eb.prevTrackClick) audioPrevItem();
@@ -1246,46 +1327,70 @@ void loop() {
             }
             showQuickBanner(msg, isSd ? uiPalette().cyan : uiPalette().radio, now);
         }
-        if (eb.pttPressedEdge && g_ringingIdx < 0 && !g_updatePromptOpen) {
-            if (g_extPttRecording || g_touchPttRecording || aiGetStatus() == AiStatus::RECORDING) {
-                g_extPttRecording = false;
-                g_extPttToggleMode = false;
-                g_touchPttRecording = false;
-                g_touchPttToggleMode = false;
-                aiStopRecording(true);
-            } else {
-                const AiStatus curSt = aiGetStatus();
-                if (curSt == AiStatus::IDLE || curSt == AiStatus::ERROR) {
-                    if (g_page == PageId::NIGHT) {
-                        g_nightWakeUntilMs = now + 120000UL;
-                        g_page = PageId::CLOCK;
-                    }
-                    if (g_page != PageId::AI_CHAT) {
-                        g_globalPttActive = true;
-                        g_globalPttReturnPage = g_page;
-                        g_globalPttResumeRadio = radioIsPlaying();
-                        g_globalPttRadioIdx = g_cfg.radioActiveIdx;
-                        g_globalPttResumeSource = audioGetSourceMode();
-                        g_globalPttActionChangedPage = false;
-                        g_globalPttActionChangedRadio = false;
-                        g_globalPttReturnAtMs = 0;
-                        enterPage(PageId::AI_CHAT);
-                    }
-                    g_extPttRecording = true;
+        if (g_ringingIdx >= 0) {
+            if (eb.pttPressedEdge) {
+                g_ringPttDownMs = now;
+                g_ringPttConsumed = false;
+            }
+            if (eb.pttDown && g_ringPttDownMs != 0 && !g_ringPttConsumed && (now - g_ringPttDownMs) >= 900UL) {
+                g_ringPttConsumed = true;
+                g_ringPttDownMs = 0;
+                stopRingingAlarm(false, now);
+            }
+            if (eb.pttReleasedEdge) {
+                if (!g_ringPttConsumed && g_ringPttDownMs != 0) {
+                    g_ringPttDownMs = 0;
+                    stopRingingAlarm(true, now);
+                }
+                g_ringPttDownMs = 0;
+                g_ringPttConsumed = false;
+            }
+        } else {
+            if (!eb.pttDown) {
+                g_ringPttConsumed = false;
+                g_ringPttDownMs = 0;
+            }
+            if (eb.pttPressedEdge && !g_ringPttConsumed && !g_updatePromptOpen) {
+                if (g_extPttRecording || g_touchPttRecording || aiGetStatus() == AiStatus::RECORDING) {
+                    g_extPttRecording = false;
                     g_extPttToggleMode = false;
-                    g_extPttDownAtMs = now;
-                    g_aiScrollLine = 0;
-                    aiStartRecording();
+                    g_touchPttRecording = false;
+                    g_touchPttToggleMode = false;
+                    aiStopRecording(true);
+                } else {
+                    const AiStatus curSt = aiGetStatus();
+                    if (curSt == AiStatus::IDLE || curSt == AiStatus::ERROR) {
+                        if (g_page == PageId::NIGHT) {
+                            g_nightWakeUntilMs = now + 120000UL;
+                            g_page = PageId::CLOCK;
+                        }
+                        if (g_page != PageId::AI_CHAT) {
+                            g_globalPttActive = true;
+                            g_globalPttReturnPage = g_page;
+                            g_globalPttResumeRadio = radioIsPlaying();
+                            g_globalPttRadioIdx = g_cfg.radioActiveIdx;
+                            g_globalPttResumeSource = audioGetSourceMode();
+                            g_globalPttActionChangedPage = false;
+                            g_globalPttActionChangedRadio = false;
+                            g_globalPttReturnAtMs = 0;
+                            enterPage(PageId::AI_CHAT);
+                        }
+                        g_extPttRecording = true;
+                        g_extPttToggleMode = false;
+                        g_extPttDownAtMs = now;
+                        g_aiScrollLine = 0;
+                        aiStartRecording();
+                    }
                 }
             }
-        }
-        if (eb.pttReleasedEdge && g_extPttRecording && !g_extPttToggleMode) {
-            if ((now - g_extPttDownAtMs) < 650UL) {
-                // Short click on KEY1 -> keep recording until second press or red touch button
-                g_extPttToggleMode = true;
-            } else {
-                g_extPttRecording = false;
-                aiStopRecording(true);
+            if (eb.pttReleasedEdge && g_extPttRecording && !g_extPttToggleMode) {
+                if ((now - g_extPttDownAtMs) < 650UL) {
+                    // Short click on KEY1 -> keep recording until second press or red touch button
+                    g_extPttToggleMode = true;
+                } else {
+                    g_extPttRecording = false;
+                    aiStopRecording(true);
+                }
             }
         }
     }

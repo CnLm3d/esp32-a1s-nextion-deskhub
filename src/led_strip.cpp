@@ -1,6 +1,19 @@
 #include "led_strip.h"
 #include "ai_assistant.h"
 #include "config.h"
+
+#if !ENABLE_WLED
+
+void ledInit(const DeviceConfig&) {}
+void ledUpdateConfig(const DeviceConfig&) {}
+void ledTriggerTest() {}
+void ledShowOtaProgress(uint8_t) {}
+void ledTick(uint32_t, const DeviceConfig&, PageId, bool,
+             const PomodoroState&, const RadioState&,
+             const WeatherData&, const MarketData&, uint8_t, bool) {}
+
+#else
+
 #include <Arduino.h>
 #include <esp32-hal-rmt.h>
 #include <math.h>
@@ -780,3 +793,4 @@ void ledTick(uint32_t nowMs, const DeviceConfig& cfg, PageId page, bool alarmRin
     renderClockBreath(nowMs, cfg.ledColor, bri);
     flushPixels();
 }
+#endif

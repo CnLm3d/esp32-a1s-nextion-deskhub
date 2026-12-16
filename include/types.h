@@ -138,6 +138,7 @@ struct DeviceConfig {
     uint8_t btnVolDownPin;    // 255 = disabled
     uint8_t btnPttPin;        // 255 = disabled
     uint8_t btnPlayPin;       // 255 = disabled
+    uint8_t btnExtraPin;      // 255 = disabled (KEY3 IO19 in NO_WLED build)
     uint8_t wifiCount;
     WifiCred savedWifis[MAX_SAVED_WIFIS];
     bool nixieHdFlicker;      // true: use 4-frame plasma flicker sprites (40..74)

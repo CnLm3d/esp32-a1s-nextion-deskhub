@@ -11,6 +11,8 @@ struct ExtButtonEvents {
     bool playLongPress;
     bool prevTrackClick;
     bool nextTrackClick;
+    bool extraShortClick;
+    bool extraLongPress;
 };
 
 bool extBtnIsValidPin(uint8_t pin);

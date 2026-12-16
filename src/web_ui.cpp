@@ -134,8 +134,9 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="hdr">
-    <h1>ESP32 DeskHub v5.7 • Kontrol Paneli</h1>
+    <h1>ESP32-A1S DeskHub • Kontrol Paneli</h1>
     <div class="pills">
+      <span class="pill" id="pVer">Sürüm: ...</span>
       <span class="pill" id="pSsid">Ağ: ...</span>
       <span class="pill" id="pIp">IP: ...</span>
       <span class="pill" id="pRssi">Wi-Fi: ...</span>
@@ -203,6 +204,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     </div>
 
     <div class="card">
+      <div id="wledSec">
       <h2>LED &amp; WLED Efekt Kontrolü <span id="ledMaBadge" style="color:var(--amb);font-size:12px;">5 LED</span></h2>
       <div class="row">
         <div><label>LED Çıkışı</label>
@@ -264,6 +266,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <button class="btn amb" onclick="testLed()">Gökkuşağı Testi</button>
         <button class="btn ok" onclick="saveLed()">LED Ayarını Kaydet</button>
       </div>
+      </div>
 
       <h2 style="margin-top:16px;">Anlık Piyasa (TCMB &amp; Altın)</h2>
       <div class="mkt" id="mktBox"></div>
@@ -298,7 +301,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <button class="btn amb" onclick="testHourly()" style="margin-top:6px;">Saat Başı Anonsu Şimdi Test Et</button>
       </div>
       <div id="btnBox" style="display:none;margin-top:12px;">
-        <h2>Fiziksel Buton Pinleri (ESP32-A1S KEY1/2/5/6 → GND)</h2>
+        <h2>Fiziksel Buton Pinleri (ESP32-A1S KEY1/2/3/5/6 → GND)</h2>
         <div class="row">
           <div><label>Ses+ / Sonraki (KEY6)</label><select id="btnVU" onchange="checkBtnPins()"></select></div>
           <div><label>Ses- / Önceki (KEY5)</label><select id="btnVD" onchange="checkBtnPins()"></select></div>
@@ -306,6 +309,10 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <div class="row">
           <div><label>AI Bas-Konuş (KEY1)</label><select id="btnPtt" onchange="checkBtnPins()"></select></div>
           <div><label>Çal/Dur &amp; Gece (KEY2)</label><select id="btnPlay" onchange="checkBtnPins()"></select></div>
+        </div>
+        <div id="btnExtWrap" style="display:none;margin-top:6px;">
+          <label>Tema / Kaynak Değiştir (KEY3 · WLED'siz Sürüm)</label>
+          <select id="btnExt" onchange="checkBtnPins()"></select>
         </div>
         <div id="btnWarn" style="font-size:11px;color:var(--amb);margin-top:4px;">KEY5/KEY6 tek tık ses, çift tık parça/kanal • KEY2 kısa çal/dur, uzun Gece Modu (DIP 1=ON, DIP 3=ON).</div>
         <button class="btn ok" onclick="saveButtons()" style="margin-top:6px;">Buton Pinlerini Kaydet</button>
@@ -555,7 +562,10 @@ async function loadState(fillForms){
   await ensureCities();
   const r=await fetch('/api/state');
   state=await r.json();
+  document.getElementById('pVer').textContent=(state.ver||'v2.2.0')+' • '+(state.wledSup?'WLED':'WLED Yok');
   document.getElementById('pSsid').textContent='Ağ: '+(state.ssid||'--');
+  document.getElementById('wledSec').style.display=state.wledSup?'block':'none';
+  document.getElementById('btnExtWrap').style.display=state.wledSup?'none':'block';
   document.getElementById('pIp').textContent='IP: '+state.ip;
   document.getElementById('pRssi').textContent='Wi-Fi: '+state.rssi+' dBm';
   document.getElementById('pBat').textContent=state.batEn?(state.batOk?('Batarya: %'+state.batPct+' ('+state.batV.toFixed(2)+'V)'):'Güç: USB'):'Batarya: Kapalı';
@@ -645,6 +655,7 @@ async function loadState(fillForms){
     fillPinSel('btnVD',state.btns.volDn);
     fillPinSel('btnPtt',state.btns.ptt);
     fillPinSel('btnPlay',state.btns.play);
+    fillPinSel('btnExt',state.btns.extra);
     checkBtnPins();
   }
 
@@ -793,7 +804,7 @@ async function saveAll(){
   await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast('Tüm ayarlar kaydedildi!');loadState(true);
 }
-const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[13,'GPIO 13 (KEY2 · Çal/Gece)'],[18,'GPIO 18 (KEY5 · VOL-/Önceki)'],[5,'GPIO 5 (KEY6 · VOL+/Sonraki)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)'],[19,'GPIO 19 (KEY3 · WLED boşsa)']];
+const PIN_OPTS=[[255,'Kapalı'],[36,'GPIO 36 (KEY1 · PTT)'],[13,'GPIO 13 (KEY2 · Çal/Gece)'],[19,'GPIO 19 (KEY3 · Tema/Kaynak)'],[18,'GPIO 18 (KEY5 · VOL-/Önceki)'],[5,'GPIO 5 (KEY6 · VOL+/Sonraki)'],[14,'GPIO 14 (SD_CLK)'],[4,'GPIO 4 (SD_D1)']];
 function fillPinSel(id,val){
   const el=document.getElementById(id); el.innerHTML='';
   PIN_OPTS.forEach(([p,lbl])=>{const o=document.createElement('option');o.value=String(p);o.textContent=lbl;el.appendChild(o);});
@@ -804,10 +815,13 @@ function checkBtnPins(){
   const vd=parseInt(document.getElementById('btnVD').value||255);
   const pt=parseInt(document.getElementById('btnPtt').value||255);
   const pl=parseInt(document.getElementById('btnPlay').value||255);
-  const ledOn=state&&state.led&&state.led.en;
+  const ex=parseInt(document.getElementById('btnExt').value||255);
+  const ledOn=state&&state.wledSup&&state.led&&state.led.en;
   const ledPin=state&&state.led?state.led.pin:19;
   const w=document.getElementById('btnWarn');
-  const active=[vu,vd,pt,pl].filter(p=>p!==255);
+  const list=[vu,vd,pt,pl];
+  if(state&&!state.wledSup) list.push(ex);
+  const active=list.filter(p=>p!==255);
   const dup=(new Set(active)).size!==active.length;
   const ledHit=ledOn&&active.includes(ledPin);
   if(ledHit){w.style.color='var(--err)';w.textContent='UYARI: Seçilen pin WLED (GPIO '+ledPin+') ile çakışıyor!';}
@@ -819,7 +833,7 @@ async function setBrightness(v){
   toast('Ekran parlaklığı: %'+v);
 }
 async function saveButtons(){
-  const body={volUp:parseInt(document.getElementById('btnVU').value),volDn:parseInt(document.getElementById('btnVD').value),ptt:parseInt(document.getElementById('btnPtt').value),play:parseInt(document.getElementById('btnPlay').value)};
+  const body={volUp:parseInt(document.getElementById('btnVU').value),volDn:parseInt(document.getElementById('btnVD').value),ptt:parseInt(document.getElementById('btnPtt').value),play:parseInt(document.getElementById('btnPlay').value),extra:parseInt(document.getElementById('btnExt').value)};
   const r=await fetch('/api/buttons',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast(r.ok?'Buton pinleri kaydedildi!':(await r.text()));
   if(r.ok) loadState(true);
@@ -918,6 +932,9 @@ void handleState() {
     doc["scrBri"] = constrain(g_cfgPtr->screenBrightness, 10, 100);
     doc["light"] = g_cfgPtr->lightTheme;
     doc["cyc"] = g_cfgPtr->autoCycle;
+    doc["ver"] = DESKHUB_VERSION;
+    doc["wledSup"] = (ENABLE_WLED != 0);
+    doc["variant"] = (ENABLE_WLED != 0) ? "WLED" : "NO_WLED";
     doc["otaEn"] = (HAS_WIFI_OTA != 0);
     doc["city"] = g_cfgPtr->city;
     doc["lat"] = g_cfgPtr->lat;
@@ -948,6 +965,7 @@ void handleState() {
     btns["volDn"] = g_cfgPtr->btnVolDownPin;
     btns["ptt"] = g_cfgPtr->btnPttPin;
     btns["play"] = g_cfgPtr->btnPlayPin;
+    btns["extra"] = g_cfgPtr->btnExtraPin;
 
     JsonObject led = doc["led"].to<JsonObject>();
     led["en"] = g_cfgPtr->ledEnabled;
@@ -1449,18 +1467,21 @@ void webUiStart(DeviceConfig& cfg) {
             const int vd = d["volDn"] | g_cfgPtr->btnVolDownPin;
             const int pt = d["ptt"] | g_cfgPtr->btnPttPin;
             const int pl = d["play"] | g_cfgPtr->btnPlayPin;
-            if (!validOrOff(vu) || !validOrOff(vd) || !validOrOff(pt) || !validOrOff(pl)) {
+            const int ex = d["extra"] | g_cfgPtr->btnExtraPin;
+            if (!validOrOff(vu) || !validOrOff(vd) || !validOrOff(pt) || !validOrOff(pl) || !validOrOff(ex)) {
                 g_web.send(400, "text/plain", "Geçersiz pin");
                 return;
             }
-            const int active[4] = {vu, vd, pt, pl};
-            for (int i = 0; i < 4; ++i) {
+            const int active[5] = {vu, vd, pt, pl, ex};
+            for (int i = 0; i < 5; ++i) {
                 if (active[i] == BTN_PIN_DISABLED) continue;
+#if ENABLE_WLED
                 if (g_cfgPtr->ledEnabled && active[i] == g_cfgPtr->ledPin) {
                     g_web.send(400, "text/plain", "WLED pini ile çakışıyor");
                     return;
                 }
-                for (int j = i + 1; j < 4; ++j) {
+#endif
+                for (int j = i + 1; j < 5; ++j) {
                     if (active[i] == active[j]) {
                         g_web.send(400, "text/plain", "Aynı pin iki butona atanamaz");
                         return;
@@ -1471,6 +1492,7 @@ void webUiStart(DeviceConfig& cfg) {
             g_cfgPtr->btnVolDownPin = static_cast<uint8_t>(vd);
             g_cfgPtr->btnPttPin = static_cast<uint8_t>(pt);
             g_cfgPtr->btnPlayPin = static_cast<uint8_t>(pl);
+            g_cfgPtr->btnExtraPin = static_cast<uint8_t>(ex);
             saveConfig(*g_cfgPtr);
             g_pending = {WebActionType::BUTTONS_UPDATED, 0};
             g_web.send(200, "text/plain", "OK");

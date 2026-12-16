@@ -1,4 +1,4 @@
-# ESP32-A1S Audio Kit V2.2 + Nextion NX4827K043 DeskHub (`v2.1.0-a1s`)
+# ESP32-A1S Audio Kit V2.2 + Nextion NX4827K043 DeskHub (`v2.2.0-a1s`)
 
 **Ai-Thinker ESP32-A1S Audio Kit V2.2** (`ES8388` / `AC101` ses codec, çift dahili mikrofon `LINE_2`, `2×3W` stereo hoparlör amfisi, `4MB PSRAM`, `1-bit SD_MMC`) ve **Nextion Enhanced NX4827K043 (`4.3"` `480×272` Dokunmatik Ekran)** için geliştirilmiş hepsi-bir-arada akıllı masaüstü saati, medya oynatıcısı ve sesli AI asistan istasyonu.
 
@@ -17,8 +17,21 @@
 - **İnternet Radyosu + 1-Bit `SD_MMC` MP3 Çalar:** `libhelix` stereo MP3 çözücü, canlı `VU` bar, `ICY` şarkı başlığı, dahili microSD karttan `.mp3` tarama (ID3v2 atlamalı), duraklat/devam, `Karışık (Shuffle)` ve Web UI üzerinden tek tık parça/kanal kontrolü.
 - **3 Bağımsız Akıllı Alarm & Gece Modu:** Zil veya seçili radyo ile uyanma, `120 sn` kademeli ses artışı (`Fade-In %20→%100`), kapatınca otomatik günlük brifing, zamanlı veya tek tuş **Gece Modu**.
 - **Canlı Veriler:** Türkiye **81 İl** Open-Meteo hava durumu + 4 günlük & saatlik detay, **TCMB Döviz & Altın**, **Google Haberler** (5 kategori), Dünya Saatleri.
-- **Harici WLED Kontrolü (`GPIO 19`):** `WS2812B` şeritler için `17` efekt (Otomatik Akıllı mod, Müzik/Radyo VU, Alev, Aurora, Gökkuşağı vb.).
-- **Web UI + Wi-Fi / GitHub OTA:** `http://deskhub.local` üzerinden canlı yönetim, Captive Portal Wi-Fi kurulumu (`ESP32-DeskHub`) ve kablosuz yazılım güncelleme.
+- **Harici WLED Kontrolü (`GPIO 19` — Seçenekli 2 Firmware):** WLED'li sürümde `WS2812B` şeritler için `17` efekt (Otomatik Akıllı mod, Müzik/Radyo VU, Alev, Aurora, Gökkuşağı vb.); WLED'siz sürümde RMT kapatılır ve **`KEY3 (GPIO 19)`** ek fiziksel tuş *(Kısa: Saat Teması / Saat • Uzun: Radyo ↔ SD MP3)* olur.
+- **Kararlı Wi-Fi & Ses İyileştirmeleri (`v2.2.0-a1s`):** NVS çoklu kayıtlı Wi-Fi yükleme düzeltmesi, Wi-Fi yokken `15 sn` dokunmatik/tuşlu çevrimdışı uyarı sayacı, alarm çalarken **`KEY1`** ile `Kısa: 5 Dk Ertele / Uzun: Durdur`, pıtsız (`pop-free`) `I2S` amfi açma/kapama ve sade *"Saat X."* saat başı anonsu.
+- **Web UI + Wi-Fi / GitHub OTA:** `http://deskhub.local` üzerinden canlı yönetim, Captive Portal Wi-Fi kurulumu (`ESP32-DeskHub`) ve her iki varyant için bağımsız GitHub OTA akışı.
+
+---
+
+## Firmware Varyantları: WLED'li vs WLED'siz (2 Seçenek)
+
+| Özellik / Dosya | `WLED'li` (`a1s_nextion_deskhub`) | `WLED'siz` (`a1s_nextion_deskhub_nowled`) |
+|:---|:---|:---|
+| **`GPIO 19` (`KEY3`) Görevi** | Harici `WS2812B` LED şerit çıkışı (`RMT`) | **Ek fiziksel tuş (`KEY3`):** Kısa bas Saat Teması / Saat, Uzun bas `Radyo ↔ SD MP3` |
+| **Web UI LED Kontrolü** | Açık (`17` efekt + renk + parlaklık) | Gizli *(daha sade arayüz & daha düşük RAM)* |
+| **Radyo Ekranı Sağ Alt Tuş** | `WLED: Oto VU` / `WLED: VU Aç` | `Gece Modu` kısayolu |
+| **OTA Dosya Adı (`SLUG`)** | `..._nx4827k043_OTA.bin` | `..._nx4827k043_nowled_OTA.bin` |
+| **Tam Flash Dosyası (`0x0`)** | `..._nx4827k043_FULL_FLASH_0x0.bin` | `..._nx4827k043_nowled_FULL_FLASH_0x0.bin` |
 
 ---
 
@@ -73,17 +86,18 @@ Kart ortasındaki 5'li DIP switch konumlarını aşağıdaki gibi ayarlayın (**
 |:---:|:---:|:---:|:---:|:---:|
 | **ON (Yukarı)** | **OFF (Aşağı)** | **ON (Yukarı)** | **OFF (Aşağı)** | **OFF (Aşağı)** |
 
-### 3. Kart Üzerindeki Fiziksel Tuş Görevleri (`KEY1 / KEY2 / KEY5 / KEY6`)
+### 3. Kart Üzerindeki Fiziksel Tuş Görevleri (`KEY1 / KEY2 / KEY3* / KEY5 / KEY6`)
 
 | Tuş | GPIO | Kısa / Tek Basış | Çift Tık (`≤ 340 ms`) | Uzun Basış / Basılı Tut |
 |:---|:---:|:---|:---|:---|
-| **`KEY1`** | `36` | AI Dinlemeyi Aç / Bitir | — | **AI Bas-Konuş (PTT)** |
+| **`KEY1`** | `36` | AI Dinlemeyi Aç/Bitir *(Alarmda: **5 Dk Ertele**)* | — | **AI Bas-Konuş (PTT)** *(Alarmda: **Durdur**)* |
 | **`KEY2`** | `13` | Aktif Sesi **Oynat / Duraklat** *(alarm çalıyorsa susturur)* | — | **Gece Modu Aç / Kapat** |
+| **`KEY3*`** | `19` | *Sadece WLED'siz sürümde:* **Saat Teması / Saat** | — | *Sadece WLED'siz sürümde:* **Radyo ↔ SD MP3** |
 | **`KEY5`** | `18` | **Ses Azalt (`VOL−`)** | **Önceki Kanal / Önceki MP3** | Sürekli **Ses Azalt** |
 | **`KEY6`** | `5` | **Ses Artır (`VOL+`)** | **Sonraki Kanal / Sonraki MP3** | Sürekli **Ses Artır** |
 
 > [!WARNING]
-> `KEY3` (`GPIO 19`) harici **WLED**, `KEY4` (`GPIO 23`) ise **Nextion `TX→RX2`** hattına bağlıdır — çalışırken basmayın ve buton atamayın.
+> **`WLED'li` sürümde** `KEY3` (`GPIO 19`) WLED çıkışıdır; `KEY4` (`GPIO 23`) ise her iki sürümde de **Nextion `TX→RX2`** hattına bağlıdır — çalışırken basmayın ve buton atamayın.
 
 ---
 
@@ -102,19 +116,26 @@ Projede hazır derlenmiş ekran dosyaları doğrudan depo içindedir:
 ### Adım 2 — ESP32-A1S Yazılımını (Firmware) Yükleme
 
 #### Seçenek A: Hazır `.bin` Dosyası ile Yükleme ([GitHub Releases](https://github.com/CnLm3d/esp32-a1s-nextion-deskhub/releases))
-İlk kurulumda `FULL_FLASH_0x0.bin` dosyasını `UART` Micro-USB portu üzerinden `0x0` adresine tek komutla yazdırın:
+İlk kurulumda istediğiniz varyantın `FULL_FLASH_0x0.bin` dosyasını `UART` Micro-USB portu üzerinden `0x0` adresine tek komutla yazdırın:
 ```bash
-esptool.py --chip esp32 --baud 921600 write_flash -z 0x0 esp32_deskhub_v2.1.0-a1s_esp32_a1s_nextion_nx4827k043_FULL_FLASH_0x0.bin
+# WLED'li sürüm (Harici WS2812B IO19 aktif):
+esptool.py --chip esp32 --baud 921600 write_flash -z 0x0 esp32_deskhub_v2.2.0-a1s_esp32_a1s_nextion_nx4827k043_FULL_FLASH_0x0.bin
+
+# WLED'siz sürüm (WLED kapalı, KEY3 GPIO 19 fiziksel tuş olarak aktif):
+esptool.py --chip esp32 --baud 921600 write_flash -z 0x0 esp32_deskhub_v2.2.0-a1s_esp32_a1s_nextion_nx4827k043_nowled_FULL_FLASH_0x0.bin
 ```
-Sonraki güncellemelerde **Web UI (`http://deskhub.local` → Wi-Fi OTA)** üzerinden `..._OTA.bin` dosyasını kablosuz yükleyebilir veya Nextion ayarlarından doğrudan **GitHub Güncelleme Kontrolü** kullanabilirsiniz.
+Sonraki güncellemelerde **Web UI (`http://deskhub.local` → Wi-Fi OTA)** üzerinden kendi varyantınızın `..._OTA.bin` dosyasını kablosuz yükleyebilir veya Nextion ayarlarından doğrudan **GitHub Güncelleme Kontrolü** kullanabilirsiniz.
 
 #### Seçenek B: PlatformIO ile Kaynaktan Derleme
 ```bash
 # 1) Önce donanım & mikrofon (ES8388 LINE_2) hızlı testi (opsiyonel):
 pio run -e a1s_nextion_hwtest -t upload
 
-# 2) Tam DeskHub yazılımını derle ve yükle:
+# 2) WLED'li tam DeskHub yazılımını derle ve yükle:
 pio run -e a1s_nextion_deskhub -t upload
+
+# 3) WLED'siz tam DeskHub yazılımını derle ve yükle:
+pio run -e a1s_nextion_deskhub_nowled -t upload
 ```
 
 > [!NOTE]

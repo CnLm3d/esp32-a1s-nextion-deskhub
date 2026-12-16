@@ -121,7 +121,16 @@ String buildSetupPage(const DeviceConfig& cfg) {
 <body>
 <div class="card">
   <h1>ESP32 DeskHub Kurulum</h1>
-  <p class="sub">Listeden Wi-Fi ağınızı seçin, ilinizi belirleyin.</p>
+  <p class="sub">Listeden Wi-Fi ağınızı seçin, ilinizi belirleyin.)rawliteral";
+    if (cfg.wifiCount > 0) {
+        html += " (Kayıtlı: ";
+        for (uint8_t i = 0; i < cfg.wifiCount; ++i) {
+            if (i > 0) html += ", ";
+            html += htmlEscape(cfg.savedWifis[i].ssid);
+        }
+        html += ")";
+    }
+    html += R"rawliteral(</p>
   <form method="POST" action="/save">
     <div class="lbl-row">
       <span id="scanLbl">Mevcut Wi-Fi Ağları</span>
@@ -286,8 +295,13 @@ void loadConfig(DeviceConfig& cfg) {
     cfg.btnVolDownPin = prefs.getUChar("btnVD", DEFAULT_BTN_VOL_DOWN_PIN);
     cfg.btnPttPin = prefs.getUChar("btnPtt", DEFAULT_BTN_PTT_PIN);
     cfg.btnPlayPin = prefs.getUChar("btnPlay", DEFAULT_BTN_PLAY_PIN);
+    cfg.btnExtraPin = prefs.getUChar("btnExt", DEFAULT_BTN_EXTRA_PIN);
 
+#if !ENABLE_WLED
+    cfg.ledEnabled = false;
+#else
     cfg.ledEnabled = prefs.getBool("ledEn", true);
+#endif
 #ifdef CYD_2432S028R
     cfg.ledPin = prefs.getUChar("ledPin", DEFAULT_CYD_LED_PIN);
     cfg.batteryEnabled = prefs.getBool("batEn", true);
@@ -388,7 +402,6 @@ void loadConfig(DeviceConfig& cfg) {
     strlcpy(cfg.aiModel, aiMod.c_str(), sizeof(cfg.aiModel));
     strlcpy(cfg.aiVoice, aiVoi.c_str(), sizeof(cfg.aiVoice));
     strlcpy(cfg.aiSystem, aiSys.c_str(), sizeof(cfg.aiSystem));
-    prefs.end();
 
     strlcpy(cfg.ssid, ssid.c_str(), sizeof(cfg.ssid));
     strlcpy(cfg.pass, pass.c_str(), sizeof(cfg.pass));
@@ -404,6 +417,7 @@ void loadConfig(DeviceConfig& cfg) {
         strlcpy(cfg.savedWifis[i].ssid, ws.c_str(), sizeof(cfg.savedWifis[i].ssid));
         strlcpy(cfg.savedWifis[i].pass, wp.c_str(), sizeof(cfg.savedWifis[i].pass));
     }
+    prefs.end();
     if (cfg.wifiCount == 0 && cfg.ssid[0] != '\0' && strcmp(cfg.ssid, "WIFI_ADINIZ") != 0) {
         strlcpy(cfg.savedWifis[0].ssid, cfg.ssid, sizeof(cfg.savedWifis[0].ssid));
         strlcpy(cfg.savedWifis[0].pass, cfg.pass, sizeof(cfg.savedWifis[0].pass));
@@ -449,6 +463,7 @@ void saveConfig(const DeviceConfig& cfg) {
     prefs.putUChar("btnVD", cfg.btnVolDownPin);
     prefs.putUChar("btnPtt", cfg.btnPttPin);
     prefs.putUChar("btnPlay", cfg.btnPlayPin);
+    prefs.putUChar("btnExt", cfg.btnExtraPin);
     const uint8_t wCnt = min<uint8_t>(cfg.wifiCount, static_cast<uint8_t>(MAX_SAVED_WIFIS));
     prefs.putUChar("wfCnt", wCnt);
     for (uint8_t i = 0; i < wCnt; ++i) {

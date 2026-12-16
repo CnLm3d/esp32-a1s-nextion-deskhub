@@ -43,6 +43,9 @@ constexpr int8_t A1S_I2C_ALT_SCL  = 23;
 #endif
 
 // External WS2812B WLED Strip (RMT) — Default GPIO 19 (header KEY3), selectable 19/13/14/4
+#ifndef ENABLE_WLED
+#define ENABLE_WLED 1
+#endif
 #ifndef LED_STRIP_PIN
 #define LED_STRIP_PIN 19
 #endif
@@ -60,6 +63,11 @@ constexpr uint8_t DEFAULT_BTN_PTT_PIN      = 36; // KEY1: AI Bas-Konus
 constexpr uint8_t DEFAULT_BTN_PLAY_PIN     = 13; // KEY2 (DIP 1=ON): Oynat/Duraklat + Uzun Gece Modu
 constexpr uint8_t DEFAULT_BTN_VOL_DOWN_PIN = 18; // KEY5: Ses Azalt / Cift Tik Onceki
 constexpr uint8_t DEFAULT_BTN_VOL_UP_PIN   = 5;  // KEY6: Ses Artir / Cift Tik Sonraki
+#if ENABLE_WLED
+constexpr uint8_t DEFAULT_BTN_EXTRA_PIN    = BTN_PIN_DISABLED; // IO19 reserved for WLED
+#else
+constexpr uint8_t DEFAULT_BTN_EXTRA_PIN    = 19; // KEY3: Kisa Tema/Saat, Uzun Radyo<->SD
+#endif
 
 // SD Card Detect pin on ESP32-A1S Audio Kit V2.2 (active LOW, input-only)
 constexpr int8_t PIN_SD_DET                = 34;
@@ -74,9 +82,13 @@ constexpr char DEFAULT_TZ[]        = "TRT-3";
 constexpr char NTP_SERVER_1[]      = "pool.ntp.org";
 constexpr char NTP_SERVER_2[]      = "tr.pool.ntp.org";
 constexpr char MDNS_HOSTNAME[]     = "deskhub";
-constexpr char DESKHUB_VERSION[]   = "v2.1.0-a1s";
+constexpr char DESKHUB_VERSION[]   = "v2.2.0-a1s";
 constexpr char GITHUB_REPO[]       = "CnLm3d/esp32-a1s-nextion-deskhub";
+#if ENABLE_WLED
 constexpr char DESKHUB_TARGET_SLUG[] = "esp32_a1s_nextion_nx4827k043";
+#else
+constexpr char DESKHUB_TARGET_SLUG[] = "esp32_a1s_nextion_nx4827k043_nowled";
+#endif
 constexpr uint32_t UPDATE_CHECK_INTERVAL_MS = 6UL * 60UL * 60UL * 1000UL;
 
 // Refresh & UI timings

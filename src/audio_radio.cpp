@@ -31,6 +31,7 @@ I2SClass g_i2s;
 #endif
 bool g_i2sRunning = false;
 uint32_t g_i2sRate = 0;
+bool g_ampEnabled = false;
 
 SemaphoreHandle_t g_i2sMux = nullptr;
 SemaphoreHandle_t g_stateMux = nullptr;
@@ -81,6 +82,35 @@ void ensureMuxes() {
     if (!g_sdMux) g_sdMux = xSemaphoreCreateMutex();
 }
 
+void writeI2sSilenceMs(uint32_t ms) {
+#ifndef CYD_2432S028R
+    if (!g_i2sRunning || ms == 0) return;
+    const uint32_t rate = (g_i2sRate > 0) ? g_i2sRate : 44100UL;
+    uint32_t rem = (rate * ms) / 1000UL;
+    if (rem == 0) rem = 1;
+    static const int16_t zeros[256]{};
+    while (rem > 0) {
+        const uint32_t n = min<uint32_t>(128U, rem);
+        g_i2s.write(reinterpret_cast<const uint8_t*>(zeros), n * 4U);
+        rem -= n;
+    }
+#else
+    (void)ms;
+#endif
+}
+
+void setAmpEnabled(bool en) {
+#ifdef ESP_MUSE_PROTO
+    digitalWrite(PIN_AMP_EN, en ? HIGH : LOW);
+    g_ampEnabled = en;
+#elif defined(ESP32_A1S_AUDIOKIT)
+    a1sCodecSetAmp(en);
+    g_ampEnabled = en;
+#else
+    (void)en;
+#endif
+}
+
 void stopI2S() {
 #ifdef CYD_2432S028R
     if (g_dac) {
@@ -92,10 +122,10 @@ void stopI2S() {
     g_i2sRate = 0;
 #else
     if (g_i2sRunning) {
-#ifdef ESP_MUSE_PROTO
-        digitalWrite(PIN_AMP_EN, LOW);
-#elif defined(ESP32_A1S_AUDIOKIT)
-        a1sCodecSetAmp(false);
+#if defined(ESP_MUSE_PROTO) || defined(ESP32_A1S_AUDIOKIT)
+        writeI2sSilenceMs(95);
+        setAmpEnabled(false);
+        writeI2sSilenceMs(20);
 #endif
         g_i2s.end();
         g_i2sRunning = false;
@@ -137,16 +167,26 @@ bool startI2S(uint32_t rate) {
     if (rate < 8000 || rate > 96000) rate = 44100;
     if (g_i2sRunning) {
         if (g_i2sRate != rate) {
+#if defined(ESP_MUSE_PROTO) || defined(ESP32_A1S_AUDIOKIT)
+            writeI2sSilenceMs(40);
+            setAmpEnabled(false);
+            writeI2sSilenceMs(15);
+#endif
             g_i2s.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
             g_i2sRate = rate;
         }
-#ifdef ESP_MUSE_PROTO
-        digitalWrite(PIN_AMP_EN, HIGH);
-#elif defined(ESP32_A1S_AUDIOKIT)
-        a1sCodecSetAmp(true);
+#if defined(ESP_MUSE_PROTO) || defined(ESP32_A1S_AUDIOKIT)
+        if (!g_ampEnabled) {
+            writeI2sSilenceMs(20);
+            setAmpEnabled(true);
+            writeI2sSilenceMs(15);
+        }
 #endif
         return true;
     }
+#if defined(ESP_MUSE_PROTO) || defined(ESP32_A1S_AUDIOKIT)
+    setAmpEnabled(false);
+#endif
 #ifdef ESP32_A1S_AUDIOKIT
     g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, PIN_I2S_DOUT, -1, PIN_I2S_MCLK);
 #else
@@ -155,10 +195,10 @@ bool startI2S(uint32_t rate) {
     g_i2sRunning = g_i2s.begin(I2S_MODE_STD, rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
     if (g_i2sRunning) {
         g_i2sRate = rate;
-#ifdef ESP_MUSE_PROTO
-        digitalWrite(PIN_AMP_EN, HIGH);
-#elif defined(ESP32_A1S_AUDIOKIT)
-        a1sCodecSetAmp(true);
+#if defined(ESP_MUSE_PROTO) || defined(ESP32_A1S_AUDIOKIT)
+        writeI2sSilenceMs(25);
+        setAmpEnabled(true);
+        writeI2sSilenceMs(15);
 #endif
     }
     return g_i2sRunning;
@@ -1471,11 +1511,15 @@ void playI2sChimeNotes(const float* freqs, size_t count, int framesPerNote, floa
     for (size_t note = 0; note < count; ++note) {
         const float f = freqs[note];
         int idx = 0;
+        const int fadeInFrames = min(264, framesPerNote / 4);
         while (idx < framesPerNote) {
             const int chunk = min(128, framesPerNote - idx);
             for (int i = 0; i < chunk; ++i) {
-                const float t = static_cast<float>(idx + i) / 44100.0f;
-                const float env = 1.0f - static_cast<float>(idx + i) / static_cast<float>(framesPerNote);
+                const int pos = idx + i;
+                const float t = static_cast<float>(pos) / 44100.0f;
+                const float fadeIn = (pos < fadeInFrames) ? (static_cast<float>(pos) / static_cast<float>(fadeInFrames)) : 1.0f;
+                const float fadeOut = 1.0f - static_cast<float>(pos) / static_cast<float>(framesPerNote);
+                const float env = fadeIn * fadeOut;
                 const int16_t s = static_cast<int16_t>(sinf(2.0f * 3.1415926f * f * t) * env * amp);
                 buf[i * 2] = s;
                 buf[i * 2 + 1] = s;
@@ -1704,6 +1748,7 @@ void audioReleaseI2S() {
 
 bool audioStartMicRx(uint32_t sampleRate) {
     stopI2S();
+    setAmpEnabled(false);
 #ifdef ESP32_A1S_AUDIOKIT
     a1sCodecPrepareMic(true);
     g_i2s.setPins(PIN_I2S_BCK, PIN_I2S_WS, -1, PIN_MIC_DIN, PIN_I2S_MCLK);

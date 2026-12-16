@@ -5,6 +5,7 @@
 void uiNxSplashRun();
 void uiNxSplashStatus(const char* subText);
 void uiNxDrawPortalScreen(const char* apName, const char* ipStr);
+void uiNxDrawWifiWarnScreen(const char* detailText, uint8_t secsLeft, uint8_t totalSecs, bool fullRedraw = true);
 void uiNxDrawOtaScreen(uint8_t pct, const char* msg);
 void uiNxDrawUpdatePrompt(const FirmwareUpdateInfo& upd, uint8_t focusBtn);
 

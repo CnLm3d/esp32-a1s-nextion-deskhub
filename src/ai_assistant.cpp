@@ -1697,7 +1697,7 @@ void runHourlyJob() {
     if (apiKey[0] != '\0' && WiFi.status() == WL_CONNECTED && !g_cancelReq) {
         char spoken[48];
         if (hour == 0) strlcpy(spoken, "Saat gece yarısı.", sizeof(spoken));
-        else snprintf(spoken, sizeof(spoken), "Saat tam %u.", static_cast<unsigned>(hour));
+        else snprintf(spoken, sizeof(spoken), "Saat %u.", static_cast<unsigned>(hour));
         char ttsWarn[64]{};
         if (prov == 0) openAiSpeak(apiKey, voice, String(spoken));
         else geminiSpeak(apiKey, voice, String(spoken), ttsWarn, sizeof(ttsWarn));

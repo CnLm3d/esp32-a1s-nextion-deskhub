@@ -83,6 +83,7 @@ DebouncedBtn g_btnVolUp;
 DebouncedBtn g_btnVolDn;
 DebouncedBtn g_btnPtt;
 DebouncedBtn g_btnPlay;
+DebouncedBtn g_btnExtra;
 
 void pollTapDoubleHold(DebouncedBtn& b, uint32_t nowMs, bool& outSingle, bool& outDouble, bool& outHoldStep) {
     outSingle = false;
@@ -121,17 +122,22 @@ void pollTapDoubleHold(DebouncedBtn& b, uint32_t nowMs, bool& outSingle, bool& o
 uint8_t sanitizeBtnPin(uint8_t req, const DeviceConfig& cfg,
                        uint8_t usedA = BTN_PIN_DISABLED,
                        uint8_t usedB = BTN_PIN_DISABLED,
-                       uint8_t usedC = BTN_PIN_DISABLED) {
+                       uint8_t usedC = BTN_PIN_DISABLED,
+                       uint8_t usedD = BTN_PIN_DISABLED) {
     if (!extBtnIsValidPin(req)) return BTN_PIN_DISABLED;
+#if ENABLE_WLED
     if (cfg.ledEnabled && req == cfg.ledPin) return BTN_PIN_DISABLED;
-    if (req == usedA || req == usedB || req == usedC) return BTN_PIN_DISABLED;
+#else
+    (void)cfg;
+#endif
+    if (req == usedA || req == usedB || req == usedC || req == usedD) return BTN_PIN_DISABLED;
     return req;
 }
 
 } // namespace
 
 bool extBtnIsValidPin(uint8_t pin) {
-    return (pin == 36 || pin == 18 || pin == 5 || pin == 13 || pin == 14 || pin == 15 || pin == 4);
+    return (pin == 36 || pin == 18 || pin == 5 || pin == 13 || pin == 19 || pin == 14 || pin == 15 || pin == 4);
 }
 
 void extButtonsApplyConfig(const DeviceConfig& cfg) {
@@ -139,11 +145,30 @@ void extButtonsApplyConfig(const DeviceConfig& cfg) {
     const uint8_t pDn = sanitizeBtnPin(cfg.btnVolDownPin, cfg, pUp);
     const uint8_t pPtt = sanitizeBtnPin(cfg.btnPttPin, cfg, pUp, pDn);
     const uint8_t pPlay = sanitizeBtnPin(cfg.btnPlayPin, cfg, pUp, pDn, pPtt);
+    const uint8_t pExtra = sanitizeBtnPin(cfg.btnExtraPin, cfg, pUp, pDn, pPtt, pPlay);
     g_btnVolUp.setPin(pUp);
     g_btnVolDn.setPin(pDn);
     g_btnPtt.setPin(pPtt);
     g_btnPlay.setPin(pPlay);
+    g_btnExtra.setPin(pExtra);
 }
+
+namespace {
+void pollShortLong(DebouncedBtn& b, uint32_t nowMs, bool& outShort, bool& outLong) {
+    outShort = false;
+    outLong = false;
+    const int8_t e = b.poll(nowMs);
+    if (e > 0) {
+        b.longFired = false;
+    } else if (e < 0) {
+        if (!b.longFired) outShort = true;
+        b.longFired = false;
+    } else if (b.stableDown && !b.longFired && (nowMs - b.downAtMs) >= EXT_LONG_PRESS_MS) {
+        b.longFired = true;
+        outLong = true;
+    }
+}
+} // namespace
 
 ExtButtonEvents extButtonsPoll(uint32_t nowMs) {
     ExtButtonEvents ev{};
@@ -162,17 +187,8 @@ ExtButtonEvents extButtonsPoll(uint32_t nowMs) {
     ev.pttPressedEdge = (ePtt > 0);
     ev.pttReleasedEdge = (ePtt < 0);
 
-    const int8_t ePlay = g_btnPlay.poll(nowMs);
-    if (ePlay > 0) {
-        g_btnPlay.longFired = false;
-    } else if (ePlay < 0) {
-        if (!g_btnPlay.longFired) ev.playShortClick = true;
-        g_btnPlay.longFired = false;
-    } else if (g_btnPlay.stableDown && !g_btnPlay.longFired &&
-               (nowMs - g_btnPlay.downAtMs) >= EXT_LONG_PRESS_MS) {
-        g_btnPlay.longFired = true;
-        ev.playLongPress = true;
-    }
+    pollShortLong(g_btnPlay, nowMs, ev.playShortClick, ev.playLongPress);
+    pollShortLong(g_btnExtra, nowMs, ev.extraShortClick, ev.extraLongPress);
 
     return ev;
 }
@@ -180,5 +196,6 @@ ExtButtonEvents extButtonsPoll(uint32_t nowMs) {
 bool extButtonsUsesPin(uint8_t pin) {
     if (pin == BTN_PIN_DISABLED) return false;
     return (g_btnVolUp.pin == pin || g_btnVolDn.pin == pin ||
-            g_btnPtt.pin == pin || g_btnPlay.pin == pin);
+            g_btnPtt.pin == pin || g_btnPlay.pin == pin ||
+            g_btnExtra.pin == pin);
 }

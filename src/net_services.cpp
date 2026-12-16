@@ -665,6 +665,9 @@ void netTask(void* param) {
                 const uint8_t pick = (bestIdx >= 0) ? static_cast<uint8_t>(bestIdx) : (wifiRetryIdx++ % wCnt);
                 WiFi.disconnect(false);
                 WiFi.begin(creds[pick].ssid, creds[pick].pass);
+            } else if (wCnt == 1 && creds[0].ssid[0] != '\0') {
+                WiFi.disconnect(false);
+                WiFi.begin(creds[0].ssid, creds[0].pass);
             } else {
                 WiFi.reconnect();
             }

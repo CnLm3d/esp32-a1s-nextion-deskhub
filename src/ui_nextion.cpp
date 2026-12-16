@@ -666,6 +666,38 @@ void uiNxDrawPortalScreen(const char* apName, const char* ipStr) {
     nxUpdate();
 }
 
+void uiNxDrawWifiWarnScreen(const char* detailText, uint8_t secsLeft, uint8_t totalSecs, bool fullRedraw) {
+    const auto& p = uiPalette();
+    if (fullRedraw) {
+        nxClear(p.bg);
+        nxFillRoundRect(16, 16, 448, 240, 10, p.surface);
+        nxDrawRoundRect(16, 16, 448, 240, 10, p.accent2);
+
+        nxDrawText(240, 28, "Wi-Fi Bağlantısı Yok", NxFont::F12X24, p.accent2, p.surface, true, NxAlign::CENTER);
+        nxDrawHLine(32, 60, 416, p.border);
+        nxDrawText(240, 70, (detailText && detailText[0]) ? detailText : "Ağa bağlanılamadı", NxFont::F8X16, p.muted, p.surface, true, NxAlign::CENTER);
+        nxDrawText(240, 96, "Geri sayım bitince çevrimdışı menüler açılır.", NxFont::F8X16, p.text, p.surface, true, NxAlign::CENTER);
+        nxDrawText(240, 118, "Wi-Fi kurulumu için dokunun veya KEY1 basın.", NxFont::F8X16, p.text, p.surface, true, NxAlign::CENTER);
+
+        nxDrawRoundRect(44, 178, 392, 14, 5, p.border);
+        nxFillRoundRect(70, 206, 340, 36, 8, p.accent);
+        nxDrawText(240, 214, "Dokun / KEY1: Wi-Fi Kurulumu", NxFont::F10X20, p.onAccent, p.accent, true, NxAlign::CENTER);
+    }
+
+    char cntBuf[40];
+    snprintf(cntBuf, sizeof(cntBuf), "Çevrimdışı açılış: %u sn", static_cast<unsigned>(secsLeft));
+    nxFillRect(44, 144, 392, 28, p.surface);
+    nxDrawText(240, 148, cntBuf, NxFont::F10X20, p.accent2, p.surface, true, NxAlign::CENTER);
+
+    const uint8_t tot = (totalSecs > 0) ? totalSecs : 1;
+    const int16_t fillW = static_cast<int16_t>((388L * min<uint8_t>(secsLeft, tot)) / tot);
+    nxFillRect(46, 180, 388, 10, p.bg);
+    if (fillW > 0) {
+        nxFillRect(46, 180, fillW, 10, p.accent2);
+    }
+    nxUpdate();
+}
+
 void uiNxDrawOtaScreen(uint8_t pct, const char* msg) {
     const auto& p = uiPalette();
     nxClear(p.bg);
@@ -1614,10 +1646,16 @@ void uiNxMusicDraw(const DeviceConfig& cfg, const RadioState& radio, uint8_t sel
                    needScan ? "SD Tara" : (radio.sdShuffle ? "Karışık: AÇ" : "Karışık: KAP"),
                    NxFont::F8X16, rCol, p.cardTop, false, NxAlign::CENTER);
     } else {
+#if ENABLE_WLED
         const bool vuOn = (cfg.ledMode == static_cast<uint8_t>(LedMode::RADIO_VU) || cfg.ledMode == static_cast<uint8_t>(LedMode::AUTO));
         nxFillRoundRect(336, 190, 132, 42, 7, p.cardTop);
         nxDrawRoundRect(336, 190, 132, 42, 7, p.purple);
         nxDrawText(402, 203, vuOn ? "WLED: Oto VU" : "WLED: VU Aç", NxFont::F8X16, p.purple, p.cardTop, false, NxAlign::CENTER);
+#else
+        nxFillRoundRect(336, 190, 132, 42, 7, p.cardTop);
+        nxDrawRoundRect(336, 190, 132, 42, 7, p.purple);
+        nxDrawText(402, 203, "Gece Modu", NxFont::F8X16, p.purple, p.cardTop, false, NxAlign::CENTER);
+#endif
     }
 
     drawTouchBottomNav(4);
