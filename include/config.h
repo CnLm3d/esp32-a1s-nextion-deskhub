@@ -82,7 +82,7 @@ constexpr char DEFAULT_TZ[]        = "TRT-3";
 constexpr char NTP_SERVER_1[]      = "pool.ntp.org";
 constexpr char NTP_SERVER_2[]      = "tr.pool.ntp.org";
 constexpr char MDNS_HOSTNAME[]     = "deskhub";
-constexpr char DESKHUB_VERSION[]   = "v2.2.0-a1s";
+constexpr char DESKHUB_VERSION[]   = "v2.2.1-a1s";
 constexpr char GITHUB_REPO[]       = "CnLm3d/esp32-a1s-nextion-deskhub";
 #if ENABLE_WLED
 constexpr char DESKHUB_TARGET_SLUG[] = "esp32_a1s_nextion_nx4827k043";

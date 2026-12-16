@@ -4,6 +4,7 @@
 
 #include "audio_radio.h"
 #include "config.h"
+#include "net_services.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -73,6 +74,22 @@ uint32_t g_lastJobDoneMs = 0;
 void ensureMuxes() {
     if (!g_aiStateMux) g_aiStateMux = xSemaphoreCreateMutex();
     if (!g_aiCfgMux) g_aiCfgMux = xSemaphoreCreateMutex();
+}
+
+struct NetPauseGuard {
+    NetPauseGuard() {
+        netPause(true);
+        const uint32_t t0 = millis();
+        while (!g_cancelReq && netIsFetching() && (millis() - t0) < 15000UL) {
+            vTaskDelay(pdMS_TO_TICKS(25));
+        }
+    }
+    ~NetPauseGuard() { netPause(false); }
+};
+
+bool aiCanAcceptJob() {
+    const AiStatus st = aiGetStatus();
+    return (st == AiStatus::IDLE || st == AiStatus::ERROR);
 }
 
 void queueDeviceAction(const AiDeviceAction& act) {
@@ -802,10 +819,146 @@ bool openAiChat(const char* apiKey, const char* model, const char* sysPrompt,
     return true;
 }
 
-void openAiSpeak(const char* apiKey, const char* voice, const String& text) {
+String sanitizeTtsText(const String& raw) {
+    String out;
+    out.reserve(raw.length());
+    bool prevSpace = true;
+    for (size_t i = 0; i < raw.length(); ++i) {
+        char c = raw[i];
+        if (c == '*' || c == '#' || c == '`' || c == '_') continue;
+        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+        if (c == ' ') {
+            if (!prevSpace) {
+                out += ' ';
+                prevSpace = true;
+            }
+        } else {
+            out += c;
+            prevSpace = false;
+        }
+    }
+    out.trim();
+    return out;
+}
+
+String urlEncodeUtf8(const String& s) {
+    static constexpr char HEX_DIGS[] = "0123456789ABCDEF";
+    String out;
+    out.reserve(s.length() * 2 + 8);
+    for (size_t i = 0; i < s.length(); ++i) {
+        const uint8_t b = static_cast<uint8_t>(s[i]);
+        if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
+            (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~') {
+            out += static_cast<char>(b);
+        } else if (b == ' ') {
+            out += "%20";
+        } else {
+            out += '%';
+            out += HEX_DIGS[(b >> 4) & 0x0F];
+            out += HEX_DIGS[b & 0x0F];
+        }
+    }
+    return out;
+}
+
+bool googleTranslateSpeakTr(const String& rawText) {
+    String clean = sanitizeTtsText(rawText);
+    if (clean.length() == 0 || WiFi.status() != WL_CONNECTED || g_cancelReq) return false;
+    if (!audioAcquireI2S(2500)) return false;
+
+    auto* mp3 = new libhelix::MP3DecoderHelix(onTtsMp3Pcm);
+    if (!mp3) {
+        audioReleaseI2S();
+        return false;
+    }
+
+    g_ttsI2sReady = false;
+    mp3->begin();
+    size_t totalMp3Bytes = 0;
+
+    size_t pos = 0;
+    const size_t totalLen = clean.length();
+    while (pos < totalLen && !g_cancelReq) {
+        while (pos < totalLen && clean[pos] == ' ') ++pos;
+        if (pos >= totalLen) break;
+
+        size_t maxEnd = min<size_t>(pos + 160U, totalLen);
+        while (maxEnd > pos && (static_cast<uint8_t>(clean[maxEnd]) & 0xC0U) == 0x80U) {
+            --maxEnd;
+        }
+
+        size_t cut = maxEnd;
+        if (maxEnd < totalLen) {
+            size_t punctCut = 0;
+            size_t spaceCut = 0;
+            for (size_t i = pos; i < maxEnd; ++i) {
+                const char c = clean[i];
+                if (c == '.' || c == '!' || c == '?' || c == ';' || c == ':') {
+                    if ((i - pos) >= 35U) punctCut = i + 1;
+                } else if (c == ',' && (i - pos) >= 50U && punctCut == 0) {
+                    punctCut = i + 1;
+                } else if (c == ' ') {
+                    spaceCut = i;
+                }
+            }
+            if (punctCut > pos) cut = punctCut;
+            else if (spaceCut > pos) cut = spaceCut;
+        }
+        if (cut <= pos) cut = maxEnd;
+
+        String chunk = clean.substring(pos, cut);
+        chunk.trim();
+        pos = cut;
+        if (chunk.length() == 0) continue;
+
+        WiFiClientSecure cli;
+        cli.setInsecure();
+        cli.setTimeout(15000);
+        if (!cli.connect("translate.google.com", 443)) {
+            break;
+        }
+
+        const String path = String("/translate_tts?ie=UTF-8&client=tw-ob&tl=tr&q=") + urlEncodeUtf8(chunk);
+        cli.print("GET ");
+        cli.print(path);
+        cli.print(" HTTP/1.1\r\n");
+        cli.print("Host: translate.google.com\r\n");
+        cli.print("User-Agent: Mozilla/5.0\r\n");
+        cli.print("Accept: audio/mpeg\r\n");
+        cli.print("Connection: close\r\n\r\n");
+        cli.flush();
+
+        HttpStreamReader reader;
+        int code = 0;
+        if (!reader.begin(cli, code, 15000) || code < 200 || code >= 300) {
+            cli.stop();
+            break;
+        }
+
+        uint8_t buf[512];
+        while (!g_cancelReq) {
+            const int n = reader.read(buf, sizeof(buf), 12000);
+            if (n <= 0) break;
+            totalMp3Bytes += static_cast<size_t>(n);
+            mp3->write(buf, static_cast<size_t>(n));
+        }
+        cli.stop();
+    }
+
+    mp3->end();
+    delete mp3;
+    audioStopTxStream();
+    audioReleaseI2S();
+    g_ttsI2sReady = false;
+    return (totalMp3Bytes >= 256U);
+}
+
+bool openAiSpeak(const char* apiKey, const char* voice, const String& text) {
+    String clean = sanitizeTtsText(text);
+    if (clean.length() == 0) return false;
     JsonDocument req;
     req["model"] = "tts-1";
-    req["input"] = text;
+    req["input"] = clean;
     req["voice"] = (voice && voice[0]) ? voice : "nova";
     req["response_format"] = "mp3";
     String payload;
@@ -814,7 +967,9 @@ void openAiSpeak(const char* apiKey, const char* voice, const String& text) {
     WiFiClientSecure cli;
     cli.setInsecure();
     cli.setTimeout(25000);
-    if (!cli.connect("api.openai.com", 443)) return;
+    if (!cli.connect("api.openai.com", 443)) {
+        return googleTranslateSpeakTr(clean);
+    }
 
     cli.print("POST /v1/audio/speech HTTP/1.1\r\n");
     cli.print("Host: api.openai.com\r\n");
@@ -829,14 +984,15 @@ void openAiSpeak(const char* apiKey, const char* voice, const String& text) {
     int code = 0;
     if (!reader.begin(cli, code) || code < 200 || code >= 300) {
         cli.stop();
-        return;
+        return googleTranslateSpeakTr(clean);
     }
 
     if (!audioAcquireI2S(2500)) {
         cli.stop();
-        return;
+        return false;
     }
 
+    size_t totalMp3Bytes = 0;
     auto* mp3 = new libhelix::MP3DecoderHelix(onTtsMp3Pcm);
     if (mp3) {
         g_ttsI2sReady = false;
@@ -845,6 +1001,7 @@ void openAiSpeak(const char* apiKey, const char* voice, const String& text) {
         while (!g_cancelReq) {
             const int n = reader.read(buf, sizeof(buf), 15000);
             if (n <= 0) break;
+            totalMp3Bytes += static_cast<size_t>(n);
             mp3->write(buf, static_cast<size_t>(n));
         }
         mp3->end();
@@ -854,6 +1011,8 @@ void openAiSpeak(const char* apiKey, const char* voice, const String& text) {
     audioReleaseI2S();
     g_ttsI2sReady = false;
     cli.stop();
+    if (totalMp3Bytes >= 256U) return true;
+    return googleTranslateSpeakTr(clean);
 }
 
 // ---------------- Google Gemini Provider ----------------
@@ -1140,13 +1299,14 @@ bool geminiAskAudio(const char* apiKey, const char* model, const char* sysPrompt
         return true;
     }
 
-    if ((httpCode == 404 || httpCode == 0) && !hasCustomModel) {
+    if ((httpCode == 404 || httpCode == 429 || httpCode >= 500 || httpCode <= 0) && !hasCustomModel) {
         String discChat, discTts;
         geminiDiscoverModels(apiKey, discChat, discTts);
         if (discTts.length() > 0) g_discoveredGeminiTts = discTts;
-        const String candidates[] = {discChat, String("gemini-flash-lite-latest"), String("gemini-3.1-flash-lite"), String("gemini-3.5-flash-lite")};
+        const String candidates[] = {discChat, String("gemini-flash-lite-latest"), String("gemini-3.1-flash-lite"), String("gemini-3.5-flash-lite"), String("gemini-flash-latest")};
         for (const String& cand : candidates) {
-            if (cand.length() == 0 || cand == useModel) continue;
+            if (cand.length() == 0 || cand == useModel || g_cancelReq) continue;
+            if (httpCode <= 0) vTaskDelay(pdMS_TO_TICKS(250));
             int candCode = 0;
             if (geminiAskAudioOnce(apiKey, cand.c_str(), sysPrompt, audio, audioLen, mimeType,
                                    questionOut, answerOut, actOut, candCode, errOut, errSz)) {
@@ -1260,10 +1420,11 @@ bool geminiAskText(const char* apiKey, const char* model, const char* sysPrompt,
         if (!hasCustomModel) g_discoveredGeminiChat = useModel;
         return true;
     }
-    if ((code == 404 || code <= 0) && !hasCustomModel) {
-        const String cands[] = {String("gemini-flash-lite-latest"), String("gemini-3.1-flash-lite"), String("gemini-3.5-flash-lite")};
+    if ((code == 404 || code == 429 || code >= 500 || code <= 0) && !hasCustomModel) {
+        const String cands[] = {String("gemini-flash-lite-latest"), String("gemini-3.1-flash-lite"), String("gemini-3.5-flash-lite"), String("gemini-flash-latest")};
         for (const String& c : cands) {
-            if (c == useModel) continue;
+            if (c == useModel || g_cancelReq) continue;
+            if (code <= 0) vTaskDelay(pdMS_TO_TICKS(250));
             int cc = 0;
             if (geminiAskTextOnce(apiKey, c.c_str(), sysPrompt, userPrompt, allowActions, answerOut, actOut, cc, errOut, errSz)) {
                 g_discoveredGeminiChat = c;
@@ -1276,6 +1437,9 @@ bool geminiAskText(const char* apiKey, const char* model, const char* sysPrompt,
 
 bool geminiSpeak(const char* apiKey, const char* voice, const String& text, char* ttsErrOut, size_t ttsErrSz) {
     if (ttsErrOut && ttsErrSz) ttsErrOut[0] = '\0';
+    String cleanText = sanitizeTtsText(text);
+    if (cleanText.length() == 0) return false;
+
     if (g_discoveredGeminiTts.length() == 0) {
         String discChat, discTts;
         if (geminiDiscoverModels(apiKey, discChat, discTts)) {
@@ -1283,10 +1447,6 @@ bool geminiSpeak(const char* apiKey, const char* voice, const String& text, char
             if (discTts.length() > 0) g_discoveredGeminiTts = discTts;
         }
     }
-    const String primaryTts = g_discoveredGeminiTts.length() > 0
-                                  ? g_discoveredGeminiTts
-                                  : String("gemini-2.5-flash-preview-tts");
-    const String fallbackTts = "gemini-2.5-flash-preview-tts";
 
     JsonDocument req;
     JsonArray contents = req["contents"].to<JsonArray>();
@@ -1294,7 +1454,7 @@ bool geminiSpeak(const char* apiKey, const char* voice, const String& text, char
     c0["role"] = "user";
     JsonArray parts = c0["parts"].to<JsonArray>();
     JsonObject p0 = parts.add<JsonObject>();
-    p0["text"] = text;
+    p0["text"] = cleanText;
     JsonObject gc = req["generationConfig"].to<JsonObject>();
     JsonArray mods = gc["responseModalities"].to<JsonArray>();
     mods.add("AUDIO");
@@ -1304,158 +1464,227 @@ bool geminiSpeak(const char* apiKey, const char* voice, const String& text, char
     String payload;
     serializeJson(req, payload);
 
-    WiFiClientSecure cli;
-    cli.setInsecure();
-    cli.setTimeout(30000);
-    HttpStreamReader reader;
-    String activeTts = primaryTts;
-    bool gotAudioStream = false;
-
-    for (uint8_t attempt = 0; attempt < 2; ++attempt) {
-        if (attempt == 1) {
-            if (primaryTts == fallbackTts) break;
-            activeTts = fallbackTts;
+    // Build deduplicated ordered candidate list, prioritizing 2.5-flash-preview-tts
+    // before 3.8-flash-tts (which frequently returns 429 on free tier) and tracking 429 cooldowns.
+    struct TtsCooldown { char model[40]; uint32_t untilMs; };
+    static TtsCooldown s_cd[6]{};
+    auto isCoolingDown = [&](const String& m) -> bool {
+        const uint32_t now = millis();
+        for (int i = 0; i < 6; ++i) {
+            if (s_cd[i].model[0] && m == s_cd[i].model && static_cast<int32_t>(s_cd[i].untilMs - now) > 0) {
+                return true;
+            }
         }
-        if (!cli.connect("generativelanguage.googleapis.com", 443)) {
-            if (ttsErrOut && ttsErrSz) strlcpy(ttsErrOut, "TTS bağlantısı yok", ttsErrSz);
-            return false;
-        }
-
-        String hdr;
-        hdr.reserve(256);
-        hdr += "POST /v1beta/models/";
-        hdr += activeTts;
-        hdr += ":generateContent HTTP/1.1\r\nHost: generativelanguage.googleapis.com\r\nx-goog-api-key: ";
-        hdr += apiKey;
-        hdr += "\r\nContent-Type: application/json\r\nContent-Length: ";
-        hdr += String(static_cast<unsigned long>(payload.length()));
-        hdr += "\r\nConnection: close\r\n\r\n";
-        writeAll(cli, reinterpret_cast<const uint8_t*>(hdr.c_str()), hdr.length());
-        writeAll(cli, reinterpret_cast<const uint8_t*>(payload.c_str()), payload.length());
-        cli.flush();
-
-        int code = 0;
-        if (reader.begin(cli, code, 30000) && code >= 200 && code < 300) {
-            g_discoveredGeminiTts = activeTts;
-            gotAudioStream = true;
-            break;
-        }
-        if (ttsErrOut && ttsErrSz) {
-            snprintf(ttsErrOut, ttsErrSz, "TTS HTTP %d (%s)", code, activeTts.c_str());
-        }
-        cli.stop();
-        if (code != 404 && code != 400) break;
-    }
-    if (!gotAudioStream) return false;
-
-    if (!audioAcquireI2S(2500)) {
-        cli.stop();
         return false;
-    }
-    if (!audioStartTxStream(24000)) {
-        audioReleaseI2S();
-        cli.stop();
-        return false;
-    }
-
-    // Stream-scan JSON for "data":"<base64>" and decode L16 24kHz mono PCM on the fly
-    enum ParseStage { FIND_KEY, FIND_COLON, FIND_QUOTE, IN_B64, DONE };
-    ParseStage st = FIND_KEY;
-    const char KEY[] = "\"data\"";
-    uint8_t keyIdx = 0;
-
-    char b4[4];
-    uint8_t b4Len = 0;
-    uint8_t pcmByteLo = 0;
-    bool haveLoByte = false;
-    int16_t pcmChunk[128];
-    size_t pcmCount = 0;
-    int32_t pk = 0;
-
-    auto flushPcm = [&]() {
-        if (pcmCount > 0) {
-            const uint8_t lv = static_cast<uint8_t>(constrain(static_cast<int>((pk * 100) / 20000), 0, 100));
-            g_aiAudioLevel = lv;
-            pk = 0;
-            audioWriteTxMono16(pcmChunk, pcmCount);
-            pcmCount = 0;
+    };
+    auto markCooldown = [&](const String& m, uint32_t ms) {
+        const uint32_t until = millis() + ms;
+        for (int i = 0; i < 6; ++i) {
+            if (s_cd[i].model[0] == '\0' || m == s_cd[i].model) {
+                strlcpy(s_cd[i].model, m.c_str(), sizeof(s_cd[i].model));
+                s_cd[i].untilMs = until;
+                return;
+            }
         }
+        strlcpy(s_cd[0].model, m.c_str(), sizeof(s_cd[0].model));
+        s_cd[0].untilMs = until;
     };
 
-    auto pushDecodedByte = [&](uint8_t b) {
-        if (!haveLoByte) {
-            pcmByteLo = b;
-            haveLoByte = true;
-        } else {
-            const int16_t s = static_cast<int16_t>(static_cast<uint16_t>(pcmByteLo) | (static_cast<uint16_t>(b) << 8));
-            haveLoByte = false;
-            const int32_t a = (s < 0) ? -s : s;
-            if (a > pk) pk = a;
-            pcmChunk[pcmCount++] = s;
-            if (pcmCount >= 128) flushPcm();
-        }
+    const char* rawCands[6] = {
+        "gemini-2.5-flash-preview-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.1-flash-tts-preview",
+        g_discoveredGeminiTts.length() > 0 ? g_discoveredGeminiTts.c_str() : "",
+        "gemini-3.8-flash-tts",
+        "gemini-2.5-pro-preview-tts"
     };
+    String cands[6];
+    uint8_t candCnt = 0;
+    for (int i = 0; i < 6; ++i) {
+        if (!rawCands[i] || !rawCands[i][0]) continue;
+        String m(rawCands[i]);
+        bool dup = false;
+        for (uint8_t k = 0; k < candCnt; ++k) {
+            if (cands[k] == m) { dup = true; break; }
+        }
+        if (!dup && candCnt < 6) cands[candCnt++] = m;
+    }
 
-    uint8_t rx[512];
-    while (st != DONE && !g_cancelReq) {
-        const int n = reader.read(rx, sizeof(rx), 20000);
-        if (n <= 0) break;
-        for (int i = 0; i < n && st != DONE; ++i) {
-            const char c = static_cast<char>(rx[i]);
-            if (st == FIND_KEY) {
-                if (c == KEY[keyIdx]) {
-                    ++keyIdx;
-                    if (keyIdx == 6) {
-                        st = FIND_COLON;
-                        keyIdx = 0;
-                    }
-                } else {
-                    keyIdx = (c == KEY[0]) ? 1 : 0;
+    for (uint8_t pass = 0; pass < 2 && !g_cancelReq; ++pass) {
+        for (uint8_t ci = 0; ci < candCnt && !g_cancelReq; ++ci) {
+            const String& activeTts = cands[ci];
+            const bool cooling = isCoolingDown(activeTts);
+            if (pass == 0 && cooling) continue;
+            if (pass == 1 && !cooling) continue;
+
+            WiFiClientSecure cli;
+            cli.setInsecure();
+            cli.setTimeout(25000);
+            if (!cli.connect("generativelanguage.googleapis.com", 443)) {
+                if (ttsErrOut && ttsErrSz) strlcpy(ttsErrOut, "TTS bağlantısı yok", ttsErrSz);
+                continue;
+            }
+
+            String hdr;
+            hdr.reserve(256);
+            hdr += "POST /v1beta/models/";
+            hdr += activeTts;
+            hdr += ":generateContent HTTP/1.1\r\nHost: generativelanguage.googleapis.com\r\nx-goog-api-key: ";
+            hdr += apiKey;
+            hdr += "\r\nContent-Type: application/json\r\nContent-Length: ";
+            hdr += String(static_cast<unsigned long>(payload.length()));
+            hdr += "\r\nConnection: close\r\n\r\n";
+            writeAll(cli, reinterpret_cast<const uint8_t*>(hdr.c_str()), hdr.length());
+            writeAll(cli, reinterpret_cast<const uint8_t*>(payload.c_str()), payload.length());
+            cli.flush();
+
+            HttpStreamReader reader;
+            int code = 0;
+            if (!reader.begin(cli, code, 25000) || code < 200 || code >= 300) {
+                if (ttsErrOut && ttsErrSz) {
+                    snprintf(ttsErrOut, ttsErrSz, "TTS HTTP %d (%s)", code, activeTts.c_str());
                 }
-            } else if (st == FIND_COLON) {
-                if (c == ':') st = FIND_QUOTE;
-                else if (c != ' ' && c != '\t' && c != '\r' && c != '\n') st = FIND_KEY;
-            } else if (st == FIND_QUOTE) {
-                if (c == '"') st = IN_B64;
-                else if (c != ' ' && c != '\t' && c != '\r' && c != '\n') st = FIND_KEY;
-            } else if (st == IN_B64) {
-                if (c == '"') {
-                    st = DONE;
-                    break;
+                if (code == 429) {
+                    markCooldown(activeTts, 90000UL);
+                } else if (code == 404) {
+                    markCooldown(activeTts, 600000UL);
                 }
-                if (c == '=') {
-                    b4[b4Len++] = c;
-                } else {
-                    const int8_t v = b64Val(c);
-                    if (v >= 0) {
-                        b4[b4Len++] = c;
-                    }
-                }
-                if (b4Len == 4) {
-                    const int8_t v0 = b64Val(b4[0]);
-                    const int8_t v1 = b64Val(b4[1]);
-                    const int8_t v2 = (b4[2] == '=') ? 0 : b64Val(b4[2]);
-                    const int8_t v3 = (b4[3] == '=') ? 0 : b64Val(b4[3]);
-                    if (v0 >= 0 && v1 >= 0) {
-                        pushDecodedByte(static_cast<uint8_t>((v0 << 2) | (v1 >> 4)));
-                        if (b4[2] != '=' && v2 >= 0) {
-                            pushDecodedByte(static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2)));
-                            if (b4[3] != '=' && v3 >= 0) {
-                                pushDecodedByte(static_cast<uint8_t>(((v2 & 0x03) << 6) | v3));
-                            }
+                cli.stop();
+                continue;
+            }
+
+            // Stream-scan JSON for "data":"<base64>" and decode L16 24kHz mono PCM on the fly.
+            // Acquire I2S lazily on the first non-empty PCM flush so 0-byte replies don't pop the amp.
+            enum ParseStage { FIND_KEY, FIND_COLON, FIND_QUOTE, IN_B64, DONE };
+            ParseStage st = FIND_KEY;
+            const char KEY[] = "\"data\"";
+            uint8_t keyIdx = 0;
+
+            char b4[4];
+            uint8_t b4Len = 0;
+            uint8_t pcmByteLo = 0;
+            bool haveLoByte = false;
+            int16_t pcmChunk[128];
+            size_t pcmCount = 0;
+            size_t totalPcmSamples = 0;
+            int32_t pk = 0;
+            bool i2sHeld = false;
+            bool i2sFailed = false;
+
+            auto flushPcm = [&]() {
+                if (pcmCount > 0 && !i2sFailed) {
+                    if (!i2sHeld) {
+                        if (audioAcquireI2S(2500) && audioStartTxStream(24000)) {
+                            i2sHeld = true;
+                        } else {
+                            if (i2sHeld) audioReleaseI2S();
+                            i2sFailed = true;
+                            pcmCount = 0;
+                            return;
                         }
                     }
-                    b4Len = 0;
+                    const uint8_t lv = static_cast<uint8_t>(constrain(static_cast<int>((pk * 100) / 20000), 0, 100));
+                    g_aiAudioLevel = lv;
+                    pk = 0;
+                    audioWriteTxMono16(pcmChunk, pcmCount);
+                    totalPcmSamples += pcmCount;
+                    pcmCount = 0;
                 }
+            };
+
+            auto pushDecodedByte = [&](uint8_t b) {
+                if (!haveLoByte) {
+                    pcmByteLo = b;
+                    haveLoByte = true;
+                } else {
+                    const int16_t s = static_cast<int16_t>(static_cast<uint16_t>(pcmByteLo) | (static_cast<uint16_t>(b) << 8));
+                    haveLoByte = false;
+                    const int32_t a = (s < 0) ? -s : s;
+                    if (a > pk) pk = a;
+                    pcmChunk[pcmCount++] = s;
+                    if (pcmCount >= 128) flushPcm();
+                }
+            };
+
+            uint8_t rx[512];
+            while (st != DONE && !g_cancelReq && !i2sFailed) {
+                const int n = reader.read(rx, sizeof(rx), 20000);
+                if (n <= 0) break;
+                for (int i = 0; i < n && st != DONE && !i2sFailed; ++i) {
+                    const char c = static_cast<char>(rx[i]);
+                    if (st == FIND_KEY) {
+                        if (c == KEY[keyIdx]) {
+                            ++keyIdx;
+                            if (keyIdx == 6) {
+                                st = FIND_COLON;
+                                keyIdx = 0;
+                            }
+                        } else {
+                            keyIdx = (c == KEY[0]) ? 1 : 0;
+                        }
+                    } else if (st == FIND_COLON) {
+                        if (c == ':') st = FIND_QUOTE;
+                        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n') st = FIND_KEY;
+                    } else if (st == FIND_QUOTE) {
+                        if (c == '"') st = IN_B64;
+                        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n') st = FIND_KEY;
+                    } else if (st == IN_B64) {
+                        if (c == '"') {
+                            st = DONE;
+                            break;
+                        }
+                        if (c == '=') {
+                            b4[b4Len++] = c;
+                        } else {
+                            const int8_t v = b64Val(c);
+                            if (v >= 0) {
+                                b4[b4Len++] = c;
+                            }
+                        }
+                        if (b4Len == 4) {
+                            const int8_t v0 = b64Val(b4[0]);
+                            const int8_t v1 = b64Val(b4[1]);
+                            const int8_t v2 = (b4[2] == '=') ? 0 : b64Val(b4[2]);
+                            const int8_t v3 = (b4[3] == '=') ? 0 : b64Val(b4[3]);
+                            if (v0 >= 0 && v1 >= 0) {
+                                pushDecodedByte(static_cast<uint8_t>((v0 << 2) | (v1 >> 4)));
+                                if (b4[2] != '=' && v2 >= 0) {
+                                    pushDecodedByte(static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2)));
+                                    if (b4[3] != '=' && v3 >= 0) {
+                                        pushDecodedByte(static_cast<uint8_t>(((v2 & 0x03) << 6) | v3));
+                                    }
+                                }
+                            }
+                            b4Len = 0;
+                        }
+                    }
+                }
+            }
+
+            flushPcm();
+            if (i2sHeld) {
+                audioStopTxStream();
+                audioReleaseI2S();
+            }
+            cli.stop();
+
+            if (totalPcmSamples >= 400U) {
+                g_discoveredGeminiTts = activeTts;
+                if (ttsErrOut && ttsErrSz) ttsErrOut[0] = '\0';
+                return true;
+            }
+            if (ttsErrOut && ttsErrSz) {
+                snprintf(ttsErrOut, ttsErrSz, "TTS boş ses (%s)", activeTts.c_str());
             }
         }
     }
 
-    flushPcm();
-    audioStopTxStream();
-    audioReleaseI2S();
-    cli.stop();
-    return true;
+    // All Gemini TTS candidates exhausted / 429 / empty -> zero-quota Turkish MP3 TTS fallback
+    if (!g_cancelReq && googleTranslateSpeakTr(cleanText)) {
+        if (ttsErrOut && ttsErrSz) ttsErrOut[0] = '\0';
+        return true;
+    }
+    return false;
 }
 
 void copyCfgSnapshot(uint8_t& prov, char* apiKey, size_t kSz, char* model, size_t mSz,
@@ -1487,6 +1716,7 @@ void processAudioBufferAndReply(const uint8_t* audio, size_t audioLen, const cha
         return;
     }
 
+    NetPauseGuard netGuard;
     char errMsg[128]{};
     String question;
     String answer;
@@ -1602,6 +1832,7 @@ void runTextAskJob() {
     }
 
     setAiStatus(AiStatus::THINKING, "Yanıt hazırlanıyor...", qText.c_str(), "");
+    NetPauseGuard netGuard;
     char errMsg[128]{};
     String answer;
     AiDeviceAction act{};
@@ -1647,6 +1878,7 @@ void runBriefingJob() {
     copyCfgSnapshot(prov, apiKey, sizeof(apiKey), model, sizeof(model), voice, sizeof(voice), sysPrompt, sizeof(sysPrompt), ttsEn);
 
     const uint8_t savedVol = audioGetVolumePct();
+    NetPauseGuard netGuard;
     radioStop();
     delay(120);
     radioSetVolume(speakVol);
@@ -1666,15 +1898,20 @@ void runBriefingJob() {
         }
     }
 
-    if (apiKey[0] != '\0' && WiFi.status() == WL_CONNECTED && msg.length() > 0 && !g_cancelReq) {
+    char ttsWarn[64]{};
+    if (WiFi.status() == WL_CONNECTED && msg.length() > 0 && !g_cancelReq) {
         setAiStatus(AiStatus::SPEAKING, "Günlük brifing okunuyor...", "Günlük Brifing", msg.c_str());
-        char ttsWarn[64]{};
-        if (prov == 0) openAiSpeak(apiKey, voice, msg);
-        else geminiSpeak(apiKey, voice, msg, ttsWarn, sizeof(ttsWarn));
+        if (prov == 0 && apiKey[0] != '\0') {
+            if (!openAiSpeak(apiKey, voice, msg)) strlcpy(ttsWarn, "TTS ses oluşturulamadı", sizeof(ttsWarn));
+        } else if (apiKey[0] != '\0') {
+            geminiSpeak(apiKey, voice, msg, ttsWarn, sizeof(ttsWarn));
+        } else if (!googleTranslateSpeakTr(msg)) {
+            strlcpy(ttsWarn, "TTS ses oluşturulamadı", sizeof(ttsWarn));
+        }
     }
     radioSetVolume(savedVol);
 
-    setAiStatus(AiStatus::IDLE, "Hazır • Basılı Tut & Konuş", "Günlük Brifing", msg.c_str());
+    setAiStatus(AiStatus::IDLE, ttsWarn[0] ? ttsWarn : "Hazır • Basılı Tut & Konuş", "Günlük Brifing", msg.c_str());
     markJobCompleted(AiJobKind::BRIEFING);
 }
 
@@ -1694,13 +1931,15 @@ void runHourlyJob() {
     delay(120);
     audioPlayHourlyChime();
 
-    if (apiKey[0] != '\0' && WiFi.status() == WL_CONNECTED && !g_cancelReq) {
+    if (WiFi.status() == WL_CONNECTED && !g_cancelReq) {
+        NetPauseGuard netGuard;
         char spoken[48];
         if (hour == 0) strlcpy(spoken, "Saat gece yarısı.", sizeof(spoken));
         else snprintf(spoken, sizeof(spoken), "Saat %u.", static_cast<unsigned>(hour));
         char ttsWarn[64]{};
-        if (prov == 0) openAiSpeak(apiKey, voice, String(spoken));
-        else geminiSpeak(apiKey, voice, String(spoken), ttsWarn, sizeof(ttsWarn));
+        if (prov == 0 && apiKey[0] != '\0') openAiSpeak(apiKey, voice, String(spoken));
+        else if (apiKey[0] != '\0') geminiSpeak(apiKey, voice, String(spoken), ttsWarn, sizeof(ttsWarn));
+        else googleTranslateSpeakTr(String(spoken));
     }
     markJobCompleted(AiJobKind::HOURLY);
 }
@@ -1820,7 +2059,7 @@ void aiCancel() {
 bool aiAskAudioBuffer(uint8_t* audioBuf, size_t audioLen, const char* mimeType) {
     if (!audioBuf || audioLen == 0) return false;
     if (g_recActive || g_cmdStartRec || g_cmdUploadAudio || g_cmdTextAsk || g_cmdBriefing ||
-        aiGetStatus() != AiStatus::IDLE) {
+        !aiCanAcceptJob()) {
         return false;
     }
     ensureMuxes();
@@ -1844,7 +2083,7 @@ bool aiAskAudioBuffer(uint8_t* audioBuf, size_t audioLen, const char* mimeType) 
 bool aiAskText(const char* text) {
     if (!text || !text[0]) return false;
     if (g_recActive || g_cmdStartRec || g_cmdUploadAudio || g_cmdTextAsk || g_cmdBriefing ||
-        aiGetStatus() != AiStatus::IDLE) {
+        !aiCanAcceptJob()) {
         return false;
     }
     ensureMuxes();
@@ -1858,7 +2097,7 @@ bool aiAskText(const char* text) {
 }
 
 bool aiTriggerBriefing(const char* briefingPrompt, const char* fallbackText, uint8_t speakVolumePct) {
-    if (g_recActive || g_cmdBriefing || aiGetStatus() != AiStatus::IDLE) {
+    if (g_recActive || g_cmdBriefing || !aiCanAcceptJob()) {
         return false;
     }
     ensureMuxes();
@@ -1875,7 +2114,7 @@ bool aiTriggerBriefing(const char* briefingPrompt, const char* fallbackText, uin
 
 bool aiTriggerHourly(uint8_t hour, uint8_t minute) {
     if (g_recActive || g_cmdStartRec || g_cmdTextAsk || g_cmdBriefing || g_cmdHourly ||
-        aiGetStatus() != AiStatus::IDLE) {
+        !aiCanAcceptJob()) {
         return false;
     }
     ensureMuxes();

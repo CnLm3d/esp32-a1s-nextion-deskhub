@@ -1,4 +1,5 @@
 #include "net_services.h"
+#include "ai_assistant.h"
 #include "audio_radio.h"
 #include "config.h"
 #include <ArduinoJson.h>
@@ -680,8 +681,9 @@ void netTask(void* param) {
                 configTzTime(DEFAULT_TZ, NTP_SERVER_1, NTP_SERVER_2);
             }
 
-            // Avoid concurrent TLS handshakes while MP3 Internet Radio is streaming (saves RAM & prevents stutter)
-            if (!radioIsPlaying()) {
+            // Avoid concurrent TLS handshakes while MP3 radio or AI Assistant is active (saves DRAM for mbedTLS)
+            const AiStatus aiSt = aiGetStatus();
+            if (!radioIsPlaying() && (aiSt == AiStatus::IDLE || aiSt == AiStatus::ERROR)) {
                 if (g_reqWeather || (lastWeatherMs != 0 && (now - lastWeatherMs) >= WEATHER_REFRESH_MS)) {
                     g_reqWeather = false;
                     g_fetching = true;
